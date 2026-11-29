@@ -2,26 +2,64 @@ package com.example.devboxai.voice
 
 import android.content.Context
 import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
 import java.util.Locale
+import java.util.concurrent.ConcurrentLinkedQueue
 
 class TtsHelper(context: Context) : TextToSpeech.OnInitListener {
     private val tts = TextToSpeech(context.applicationContext, this)
-    private var ready = false
+    @Volatile private var ready = false
+
+    // Same fix as MultilingualTts: never silently drop speech asked for
+    // before the engine finished initializing — queue and flush on ready.
+    private val pending = ConcurrentLinkedQueue<String>()
 
     override fun onInit(status: Int) {
         if (status == TextToSpeech.SUCCESS) {
             tts.language = Locale.US
             tts.setSpeechRate(0.82f) // slow, clear replies
+            tts.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                override fun onStart(utteranceId: String?) {
+                    MicCoordinator.ttsSpeaking = true
+                }
+                override fun onDone(utteranceId: String?) {
+                    MicCoordinator.ttsSpeaking = false
+                }
+                @Deprecated("Deprecated in Java")
+                override fun onError(utteranceId: String?) {
+                    MicCoordinator.ttsSpeaking = false
+                }
+                override fun onError(utteranceId: String?, errorCode: Int) {
+                    MicCoordinator.ttsSpeaking = false
+                }
+            })
             ready = true
+            while (true) {
+                val next = pending.poll() ?: break
+                speakInternal(next)
+            }
         }
     }
 
     fun speak(text: String) {
-        if (ready && text.isNotBlank()) {
-            tts.setSpeechRate(0.82f)
-            tts.speak(text, TextToSpeech.QUEUE_FLUSH, null, "devbox")
+        if (text.isBlank()) return
+        if (!ready) {
+            pending.add(text)
+            return
         }
+        speakInternal(text)
     }
 
-    fun shutdown() { tts.stop(); tts.shutdown() }
+    private fun speakInternal(text: String) {
+        tts.setSpeechRate(0.82f)
+        MicCoordinator.ttsSpeaking = true
+        tts.speak(text, TextToSpeech.QUEUE_FLUSH, null, "devbox_${System.nanoTime()}")
+    }
+
+    fun shutdown() {
+        pending.clear()
+        tts.stop()
+        MicCoordinator.ttsSpeaking = false
+        tts.shutdown()
+    }
 }

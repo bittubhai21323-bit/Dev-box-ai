@@ -20,6 +20,17 @@ class BootReceiver : BroadcastReceiver() {
         WorkManager.getInstance(context)
             .enqueue(OneTimeWorkRequestBuilder<DailyWorker>().build())
 
+        // Restart background wake-word listening after reboot (best effort —
+        // mic FGS start can be restricted on some Android versions)
+        try {
+            val svc = Intent(context, com.example.devboxai.voice.WakeWordService::class.java)
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+                context.startForegroundService(svc)
+            } else {
+                context.startService(svc)
+            }
+        } catch (_: Exception) {}
+
         val app = context.applicationContext as DevBoxApp
         CoroutineScope(Dispatchers.IO).launch {
             runCatching {
