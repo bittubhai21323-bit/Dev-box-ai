@@ -41,6 +41,13 @@ import kotlinx.coroutines.launch
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Boss's rule: app open karte hi mic ON. DevBoxApp also tries this,
+        // but a background FGS start can be blocked — starting from the
+        // foreground Activity always works. Starting an already-running
+        // service is harmless (it just re-runs onStartCommand).
+        try {
+            startForegroundService(Intent(this, com.example.devboxai.voice.WakeWordService::class.java))
+        } catch (_: Exception) {}
         setContent { MaterialTheme { Root() } }
     }
 }
