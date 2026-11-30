@@ -9,6 +9,8 @@ sealed class PhoneIntent {
     object QuickSettings : PhoneIntent()
     object PowerDialog : PhoneIntent()
     object LockScreen : PhoneIntent()
+    object WakeScreen : PhoneIntent()
+    data class AutoAnswer(val on: Boolean) : PhoneIntent()
     object Screenshot : PhoneIntent()
     data class Click(val text: String) : PhoneIntent()
     data class TypeText(val text: String) : PhoneIntent()
@@ -58,7 +60,10 @@ object VoiceCommandParser {
         if (Regex("""notification|notif""").containsMatchIn(text)) return PhoneIntent.Notifications
         if (Regex("""quick settings|quick panel|notification panel""").containsMatchIn(text)) return PhoneIntent.QuickSettings
         if (Regex("""power menu|power dialog|shutdown menu""").containsMatchIn(text)) return PhoneIntent.PowerDialog
+        if (Regex("""lock kholo|screen on karo|phone jagao|screen jagao|lock open""").containsMatchIn(text)) return PhoneIntent.WakeScreen
         if (Regex("""lock (?:screen|phone)|screen lock|phone lock""").containsMatchIn(text)) return PhoneIntent.LockScreen
+        if (Regex("""auto answer (?:on|chalu)|call auto answer on""").containsMatchIn(text)) return PhoneIntent.AutoAnswer(true)
+        if (Regex("""auto answer (?:off|band)|call auto answer off""").containsMatchIn(text)) return PhoneIntent.AutoAnswer(false)
         if (Regex("""screenshot|screen shot|screen capture""").containsMatchIn(text)) return PhoneIntent.Screenshot
 
         if (Regex("""volume up|volume badhao|awaaz badhao|louder""").containsMatchIn(text)) return PhoneIntent.VolumeUp

@@ -25,6 +25,8 @@ class PhoneController(private val context: Context) {
                 PhoneIntent.QuickSettings -> global { it.globalQuickSettings() } ?: "Quick settings OK"
                 PhoneIntent.PowerDialog -> global { it.globalPowerDialog() } ?: "Power menu OK"
                 PhoneIntent.LockScreen -> global { it.globalLockScreen() } ?: "Locked"
+                PhoneIntent.WakeScreen -> wakeScreen()
+                is PhoneIntent.AutoAnswer -> setAutoAnswer(intent.on)
                 PhoneIntent.Screenshot -> global { it.globalScreenshot() } ?: "Screenshot taken"
                 is PhoneIntent.Click -> click(intent.text)
                 is PhoneIntent.TypeText -> type(intent.text)
@@ -144,6 +146,32 @@ class PhoneController(private val context: Context) {
 
     private fun accessibilityOff() =
         "Accessibility service OFF — Settings → Accessibility → DevBox AI ON karo"
+
+    private fun wakeScreen(): String {
+        return try {
+            val pm = context.getSystemService(android.os.PowerManager::class.java)
+            @Suppress("DEPRECATION")
+            val wl = pm?.newWakeLock(
+                android.os.PowerManager.SCREEN_BRIGHT_WAKE_LOCK or
+                android.os.PowerManager.ACQUIRE_CAUSES_WAKEUP, "devbox:wake"
+            )
+            wl?.acquire(3000)
+            context.startActivity(
+                Intent(context, com.example.devboxai.WakeActivity::class.java)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            )
+            val km = context.getSystemService(android.app.KeyguardManager::class.java)
+            if (km?.isKeyguardSecure == true)
+                "Screen ON ho gayi. PIN/pattern wala lock koi app nahi khol sakta — ye Android ki security hai"
+            else "Screen ON, lock khul gaya"
+        } catch (e: Exception) { "Screen wake fail: ${e.message}" }
+    }
+
+    private fun setAutoAnswer(on: Boolean): String {
+        com.example.devboxai.SettingsStore(context).autoAnswerCalls = on
+        return if (on) "Call auto-answer ON — call uthakar greeting bolega"
+        else "Call auto-answer OFF"
+    }
 
     private fun adjustVolume(direction: Int): String {
         val am = context.getSystemService(AudioManager::class.java)

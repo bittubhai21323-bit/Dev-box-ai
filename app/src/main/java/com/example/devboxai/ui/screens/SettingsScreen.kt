@@ -23,6 +23,7 @@ fun SettingsScreen() {
     var personality by rememberSaveable { mutableStateOf(store.personality) }
     var saved by rememberSaveable { mutableStateOf(false) }
     var showSecrets by rememberSaveable { mutableStateOf(false) }
+    var autoAnswer by rememberSaveable { mutableStateOf(store.autoAnswerCalls) }
 
     val langs = listOf("" to "Auto-detect", "hi" to "हिन्दी", "en" to "English", "es" to "Español", "fr" to "Français", "ar" to "العربية", "zh" to "中文", "ja" to "日本語")
     val personalities = listOf("boss" to "Boss", "friend" to "Friend", "professional" to "Pro", "minimal" to "Minimal")
@@ -70,6 +71,14 @@ fun SettingsScreen() {
         // trim: paste ki hui key ke aakhir me space/newline aa jata hai, usse key fail hoti thi
         Button(onClick = { store.openAiKey = openAi.trim(); store.githubToken = gh.trim(); store.preferredLang = lang; store.personality = personality; openAi = openAi.trim(); gh = gh.trim(); saved = true }) { Text("Save") }
         if (saved) Text("Saved ✓", color = MaterialTheme.colorScheme.primary)
+
+        HorizontalDivider()
+        Text("Call Auto-Answer", style = MaterialTheme.typography.titleSmall)
+        Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+            Switch(checked = autoAnswer, onCheckedChange = { autoAnswer = it; store.autoAnswerCalls = it })
+            Spacer(Modifier.width(8.dp))
+            Text("Call uthakar greeting bolega (speaker ON)", style = MaterialTheme.typography.bodySmall)
+        }
 
         HorizontalDivider()
         Text("App Update", style = MaterialTheme.typography.titleSmall)

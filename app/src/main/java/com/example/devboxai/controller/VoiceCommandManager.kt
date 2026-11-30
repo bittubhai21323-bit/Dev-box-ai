@@ -66,6 +66,56 @@ class VoiceCommandManager(private val context: Context) {
         }
     }
 
+    /**
+     * Lagatar voice chat: ek baar "Hey DevBox" bolne ke baad Boss bina wake
+     * word dohraaye baat/command deta rahe. "Bas" / "ruk jao" bolne par,
+     * 12 rounds ke baad, ya 2 baar sunai na dene par baat band ho jati hai.
+     */
+    fun listenAndChat(
+        onHistory: (String, String, String) -> Unit = { _, _, _ -> },
+        onEnd: () -> Unit = {}
+    ) {
+        chatRound(0, 0, onHistory, onEnd)
+    }
+
+    private fun chatRound(
+        round: Int, errors: Int,
+        onHistory: (String, String, String) -> Unit,
+        onEnd: () -> Unit
+    ) {
+        if (round >= 12 || errors >= 2) { onEnd(); return }
+        lateinit var helper: VoiceInputHelper
+        helper = VoiceInputHelper(
+            context,
+            onResult = { raw ->
+                helper.destroy()
+                val t = raw.trim().lowercase()
+                when {
+                    t.isBlank() -> chatRound(round, errors + 1, onHistory, onEnd)
+                    isStopWord(t) -> {
+                        scope.launch { speak("Theek hai Boss, baat band karta hoon", LanguageDetector.detect(raw)) }
+                        onHistory(raw, "Baat band", "hi")
+                        onEnd()
+                    }
+                    else -> scope.launch {
+                        val lang = LanguageDetector.detect(raw)
+                        val response = executeInternal(raw, lang)
+                        speak(response, lang)
+                        onHistory(raw, response, lang)
+                        chatRound(round + 1, 0, onHistory, onEnd)
+                    }
+                }
+            },
+            onError = { chatRound(round, errors + 1, onHistory, onEnd) }
+        )
+        helper.start()
+    }
+
+    private fun isStopWord(t: String): Boolean {
+        val stops = listOf("bas", "ruk", "ruko", "ruk jao", "stop", "bye", "alvida", "chup", "baat band", "band karo baat")
+        return stops.any { t == it || t.startsWith("$it ") }
+    }
+
     private suspend fun executeInternal(text: String, lang: String): String {
         val tmpl = Personality.forLang(lang)
         val intent: PhoneIntent = VoiceCommandParser.parse(text)

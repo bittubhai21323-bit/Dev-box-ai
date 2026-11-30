@@ -37,4 +37,9 @@ class SettingsStore(context: Context) {
     var backupPassword: String
         get() = prefs.getString("backup_password", "") ?: ""
         set(v) { prefs.edit().putString("backup_password", v).apply() }
+
+    // Call auto-answer: default OFF — Boss Settings ya voice command se ON kare
+    var autoAnswerCalls: Boolean
+        get() = prefs.getBoolean("auto_answer_calls", false)
+        set(v) { prefs.edit().putBoolean("auto_answer_calls", v).apply() }
 }

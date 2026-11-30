@@ -53,6 +53,21 @@ class WakeWordService : Service() {
     private var wakePaused = false
     private var consecutiveErrors = 0
     @Volatile private var lastActivityMs = SystemClock.elapsedRealtime()
+    @Volatile private var lastCommandActivityMs = SystemClock.elapsedRealtime()
+
+    /** Safety: if a command/chat flow stalls, resume wake listening. */
+    private val safetyCheck = object : Runnable {
+        override fun run() {
+            if (!wakePaused) return
+            if (SystemClock.elapsedRealtime() - lastCommandActivityMs > 60_000) {
+                wakePaused = false
+                MicCoordinator.resumeWake()
+                restart()
+            } else {
+                handler.postDelayed(this, 15_000)
+            }
+        }
+    }
     private val handler = Handler(Looper.getMainLooper())
     private lateinit var manager: VoiceCommandManager
 
@@ -133,18 +148,21 @@ class WakeWordService : Service() {
     private fun onWakeDetected(text: String) {
         if (wakePaused) return
         wakePaused = true
+        lastCommandActivityMs = SystemClock.elapsedRealtime()
         MicCoordinator.pauseWake()
         try { recognizer?.cancel() } catch (_: Exception) {}
+        handler.removeCallbacks(safetyCheck)
+        handler.postDelayed(safetyCheck, 15_000)
 
         val cmd = extractCommand(text)
         if (cmd.length >= 3) {
-            // "Hey DevBox WhatsApp kholo" — follow the instruction directly
+            // "Hey DevBox WhatsApp kholo" — follow the instruction directly,
+            // then keep listening so Boss can continue without the wake word
             NotificationHelper.show(this, "DevBox", "Command: $cmd")
             manager.execute(cmd) { c, res, lang ->
+                lastCommandActivityMs = SystemClock.elapsedRealtime()
                 NotificationHelper.show(this, "Command ($lang)", "$c → $res")
-                wakePaused = false
-                MicCoordinator.resumeWake()
-                restart()
+                startChat()
             }
         } else {
             NotificationHelper.show(this, "DevBox", "Boss woke up ✨")
@@ -155,14 +173,21 @@ class WakeWordService : Service() {
             // otherwise the recognizer hears DevBox's own voice.
             waitForTtsThenListen(0)
         }
-        // Safety: never stay paused forever if the command flow stalls
-        handler.postDelayed({
-            if (wakePaused) {
+    }
+
+    /** Continuous voice chat until Boss says "bas" or stops speaking. */
+    private fun startChat() {
+        manager.listenAndChat(
+            onHistory = { c, res, lang ->
+                lastCommandActivityMs = SystemClock.elapsedRealtime()
+                NotificationHelper.show(this, "Command ($lang)", "$c → $res")
+            },
+            onEnd = {
                 wakePaused = false
                 MicCoordinator.resumeWake()
                 restart()
             }
-        }, 45_000)
+        )
     }
 
     /** Everything spoken after the wake word is the command. */
@@ -178,21 +203,14 @@ class WakeWordService : Service() {
         return t.trim().trim(',', ' ').trim()
     }
 
-    /** Poll until TTS finishes (max ~6s), then run the command listener. */
+    /** Poll until TTS finishes (max ~6s), then start the voice chat. */
     private fun waitForTtsThenListen(tries: Int) {
         if (!wakePaused) return
         if (MicCoordinator.ttsSpeaking && tries < 20) {
             handler.postDelayed({ waitForTtsThenListen(tries + 1) }, 300)
             return
         }
-        manager.listenAndExecute { cmd, res, lang ->
-            NotificationHelper.show(this@WakeWordService,
-                "Command ($lang)", "$cmd → $res")
-            // Command done — resume wake listening
-            wakePaused = false
-            MicCoordinator.resumeWake()
-            restart()
-        }
+        startChat()
     }
 
     private fun recreateRecognizer() {
@@ -288,6 +306,7 @@ class WakeWordService : Service() {
     override fun onDestroy() {
         listening = false
         handler.removeCallbacks(watchdog)
+        handler.removeCallbacks(safetyCheck)
         MicCoordinator.onWakePauseChanged = null
         recognizer?.destroy()
         if (this::manager.isInitialized) manager.shutdown()
