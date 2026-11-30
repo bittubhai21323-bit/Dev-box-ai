@@ -63,6 +63,7 @@ private fun Root() {
             Triple("hud",          "HUD",     Icons.Default.Radar),
             Triple("chat",         "AI",      Icons.Default.Chat),
             Triple("security",     "Shield",  Icons.Default.Shield),
+            Triple("hacker",       "Hack",    Icons.Default.BugReport),
             Triple("productivity", "Tasks",   Icons.Default.CheckCircle),
             Triple("files",        "Files",   Icons.Default.Folder),
             Triple("termux",       "CLI",     Icons.Default.Terminal),
@@ -95,7 +96,8 @@ private fun Root() {
             Manifest.permission.RECORD_AUDIO,
             Manifest.permission.READ_PHONE_STATE,
             Manifest.permission.READ_CALL_LOG,
-            Manifest.permission.READ_CONTACTS
+            Manifest.permission.READ_CONTACTS,
+            Manifest.permission.ACCESS_FINE_LOCATION
         )
         if (Build.VERSION.SDK_INT >= 33) perms.add(Manifest.permission.POST_NOTIFICATIONS)
         permLauncher.launch(perms.toTypedArray())
@@ -181,6 +183,7 @@ private fun Root() {
             composable("terminal")     { TerminalScreen() }
             composable("chat")         { ChatScreen() }
             composable("security")     { SecurityScreen() }
+            composable("hacker")       { HackerToolsScreen() }
             composable("productivity") { ProductivityScreen() }
             composable("files")        { FilesScreen() }
             composable("termux")       { TermuxToolsScreen() }
