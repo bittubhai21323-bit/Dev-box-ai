@@ -64,6 +64,7 @@ private fun Root() {
             Triple("chat",         "AI",      Icons.Default.Chat),
             Triple("security",     "Shield",  Icons.Default.Shield),
             Triple("hacker",       "Hack",    Icons.Default.BugReport),
+            Triple("seekho",       "Seekho",  Icons.Default.School),
             Triple("productivity", "Tasks",   Icons.Default.CheckCircle),
             Triple("files",        "Files",   Icons.Default.Folder),
             Triple("termux",       "CLI",     Icons.Default.Terminal),
@@ -184,6 +185,7 @@ private fun Root() {
             composable("chat")         { ChatScreen() }
             composable("security")     { SecurityScreen() }
             composable("hacker")       { HackerToolsScreen() }
+            composable("seekho")       { CyberLearnScreen() }
             composable("productivity") { ProductivityScreen() }
             composable("files")        { FilesScreen() }
             composable("termux")       { TermuxToolsScreen() }

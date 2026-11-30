@@ -39,6 +39,11 @@ fun HackerToolsScreen() {
     var portOut by rememberSaveable { mutableStateOf("") }
     var wifiOut by rememberSaveable { mutableStateOf("") }
     var auditOut by rememberSaveable { mutableStateOf("") }
+    var scamInput by rememberSaveable { mutableStateOf("") }
+    var scamOut by rememberSaveable { mutableStateOf("") }
+    var leakInput by rememberSaveable { mutableStateOf("") }
+    var leakOut by rememberSaveable { mutableStateOf("") }
+    var permOut by rememberSaveable { mutableStateOf("") }
 
     @Composable
     fun Out(text: String) {
@@ -199,6 +204,53 @@ fun HackerToolsScreen() {
                     }
                 }) { Text("Check") }
                 Out(portOut)
+            }
+        }
+        Spacer(Modifier.height(10.dp))
+
+        // Scam Checker
+        Card(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(12.dp)) {
+                Text("🚨 Scam SMS / Link Checker", style = MaterialTheme.typography.titleSmall)
+                Text("Shak wala SMS ya message yahan paste karo, DevBox batayega fraud hai ya nahi.", style = MaterialTheme.typography.bodySmall)
+                OutlinedTextField(
+                    value = scamInput, onValueChange = { scamInput = it },
+                    label = { Text("SMS / message paste karo") },
+                    modifier = Modifier.fillMaxWidth(), minLines = 3
+                )
+                Button(onClick = { scamOut = HackerTools.scamCheck(scamInput) }) { Text("Check karo") }
+                Out(scamOut)
+            }
+        }
+        Spacer(Modifier.height(10.dp))
+
+        // Password Leak Check
+        Card(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(12.dp)) {
+                Text("💧 Password Leak Check", style = MaterialTheme.typography.titleSmall)
+                Text("Password leak hua hai ya nahi — poora password bahar nahi jata, sirf uska chhota hissa jata hai.", style = MaterialTheme.typography.bodySmall)
+                OutlinedTextField(
+                    value = leakInput, onValueChange = { leakInput = it },
+                    label = { Text("Password") },
+                    modifier = Modifier.fillMaxWidth(), singleLine = true
+                )
+                Button(onClick = {
+                    scope.launch { leakOut = "Checking…"; leakOut = HackerTools.passwordLeakCheck(leakInput) }
+                }) { Text("Leak check") }
+                Out(leakOut)
+            }
+        }
+        Spacer(Modifier.height(10.dp))
+
+        // App Permission Audit
+        Card(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(12.dp)) {
+                Text("📋 App Permission Audit", style = MaterialTheme.typography.titleSmall)
+                Text("Kaun si apps tumhara SMS, mic, camera, location dekh sakti hain.", style = MaterialTheme.typography.bodySmall)
+                Button(onClick = {
+                    scope.launch { permOut = "Checking…"; permOut = HackerTools.appPermissionAudit(context) }
+                }) { Text("Audit karo") }
+                Out(permOut)
             }
         }
         Spacer(Modifier.height(10.dp))

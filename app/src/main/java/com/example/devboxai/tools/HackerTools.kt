@@ -195,6 +195,126 @@ object HackerTools {
         return sb.toString().trim()
     }
 
+    // ---------- Scam SMS / Link Checker ----------
+    fun scamCheck(text: String): String {
+        val t = text.lowercase()
+        val reasons = mutableListOf<String>()
+        var score = 0
+
+        val dangerWords = listOf(
+            "otp", "kyc", "account band", "account block", "account suspend",
+            "turant", "urgent", "immediately", "verify karo", "verify now",
+            "prize", "lottery", "jeet gaye", "won", "free recharge", "cashback",
+            "refund", "loan approved", "bijli bill", "electricity bill",
+            "sim band", "pan update", "aadhaar update", "parcel", "customs",
+            "password batao", "pin batao", "cvv", "bank account update",
+            "last warning", "aaj hi", "24 ghante", "2 ghante me band"
+        )
+        val hits = dangerWords.filter { t.contains(it) }
+        if (hits.isNotEmpty()) {
+            score += hits.size * 15
+            reasons.add("Shak wale shabd mile: ${hits.take(5).joinToString(", ")}")
+        }
+        if (t.contains("otp") || t.contains("cvv") || t.contains("pin")) {
+            score += 30
+            reasons.add("OTP/PIN/CVV manga ja raha hai — asli bank kabhi nahi mangta!")
+        }
+
+        val urlRegex = Regex("""https?://[^\s]+|www\.[^\s]+|[a-z0-9-]+\.(com|in|xyz|top|click|online|site|info|live|buzz)[^\s]*""")
+        val urls = urlRegex.findAll(t).map { it.value }.toList()
+        val shorteners = listOf("bit.ly", "tinyurl", "cutt.ly", "rb.gy", "shorturl", "t.co", "goo.gl", "is.gd", "rebrand.ly")
+        for (u in urls) {
+            if (shorteners.any { u.contains(it) }) {
+                score += 25; reasons.add("Chhota (shortened) link hai — asli website chhupi hui hai: $u")
+            }
+            if (u.startsWith("http://")) {
+                score += 15; reasons.add("Link HTTPS nahi hai (surakshit nahi): $u")
+            }
+            if (Regex("""\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}""").containsMatchIn(u)) {
+                score += 25; reasons.add("Link me website ke naam ki jagah IP number hai: $u")
+            }
+            if (listOf(".xyz", ".top", ".click", ".buzz", ".live").any { u.contains(it) }) {
+                score += 15; reasons.add("Link ka domain shak wala hai: $u")
+            }
+            val brands = listOf("paytm", "phonepe", "gpay", "googlepay", "sbi", "hdfc", "icici", "amazon", "flipkart", "whatsapp", "jio", "airtel", "irctc")
+            if (brands.any { u.contains(it) } && (u.contains("-") || u.contains("verify") || u.contains("update") || u.contains("login") || u.contains("free"))) {
+                score += 20; reasons.add("Link asli brand jaisa dikhne ki koshish kar raha hai: $u")
+            }
+        }
+
+        if (text.any { it.isDigit() } && Regex("""\b[6-9]\d{9}\b""").containsMatchIn(text)) {
+            score += 10
+            reasons.add("Message me mobile number diya hai — bank/company aise number nahi dete")
+        }
+
+        val verdict = when {
+            score >= 50 -> "🚨 FRAUD lagta hai — link mat kholo, reply mat karo, number block karo!"
+            score >= 25 -> "⚠ SAVDHAAN — shak hai. Link kholne se pehle socho, OTP bilkul mat do."
+            else -> "✅ Theek lagta hai — phir bhi anjaan link par OTP/password kabhi mat do."
+        }
+        return verdict + if (reasons.isEmpty()) "" else "\n\nWajah:\n" + reasons.joinToString("\n") { "• $it" }
+    }
+
+    // ---------- Password Leak Check (HaveIBeenPwned, k-anonymity) ----------
+    suspend fun passwordLeakCheck(pw: String): String = withContext(Dispatchers.IO) {
+        try {
+            if (pw.isEmpty()) return@withContext "Password likho pehle"
+            val sha1 = MessageDigest.getInstance("SHA-1").digest(pw.toByteArray())
+                .joinToString("") { "%02X".format(it) }
+            val prefix = sha1.substring(0, 5)
+            val suffix = sha1.substring(5)
+            // Sirf pehle 5 characters jate hain — poora password kabhi nahi jata
+            val resp = httpGet("https://api.pwnedpasswords.com/range/$prefix")
+            val count = resp.lineSequence()
+                .map { it.split(":") }
+                .firstOrNull { it.size == 2 && it[0].trim() == suffix }
+                ?.get(1)?.trim()?.toLongOrNull() ?: 0L
+            if (count > 0) "🚨 Ye password $count baar leak ho chuka hai! Turant badlo, kahin use mat karo."
+            else "✅ Ye password kisi bade leak me nahi mila. Phir bhi har jagah alag password rakho."
+        } catch (e: Exception) {
+            "Error: ${e.message} (internet check karo)"
+        }
+    }
+
+    // ---------- App Permission Audit ----------
+    @SuppressLint("QueryPermissionsNeeded")
+    fun appPermissionAudit(context: Context): String {
+        return try {
+            val pm = context.packageManager
+            val pkgs = pm.getInstalledPackages(android.content.pm.PackageManager.GET_PERMISSIONS)
+            val risky = mapOf(
+                android.Manifest.permission.READ_SMS to "SMS padhna",
+                android.Manifest.permission.RECEIVE_SMS to "SMS aana dekhna",
+                android.Manifest.permission.READ_CALL_LOG to "Call log",
+                android.Manifest.permission.RECORD_AUDIO to "Mic",
+                android.Manifest.permission.CAMERA to "Camera",
+                android.Manifest.permission.ACCESS_FINE_LOCATION to "Location",
+                android.Manifest.permission.READ_CONTACTS to "Contacts",
+                android.Manifest.permission.SEND_SMS to "SMS bhejna"
+            )
+            val flagged = mutableListOf<Pair<String, List<String>>>()
+            for (p in pkgs) {
+                val isSystem = (p.applicationInfo?.flags ?: 0) and android.content.pm.ApplicationInfo.FLAG_SYSTEM != 0
+                if (isSystem) continue
+                val perms = p.requestedPermissions?.toList() ?: continue
+                val hits = risky.keys.filter { perms.contains(it) }.map { risky[it]!! }
+                if (hits.size >= 3) {
+                    val label = try { pm.getApplicationLabel(p.applicationInfo!!).toString() } catch (_: Exception) { p.packageName }
+                    flagged.add(label to hits)
+                }
+            }
+            if (flagged.isEmpty()) "✓ Koi app zyada khatarnak permissions ke saath nahi mila."
+            else buildString {
+                appendLine("⚠ In apps ke paas bahut permissions hain — jo kaam ke nahi, hata do:")
+                flagged.sortedByDescending { it.second.size }.take(20).forEach {
+                    appendLine("• ${it.first}: ${it.second.joinToString(", ")}")
+                }
+            }.trim()
+        } catch (e: Exception) {
+            "Error: ${e.message}"
+        }
+    }
+
     // ---------- HTTP helper ----------
     private fun httpGet(urlStr: String): String {
         val conn = URL(urlStr).openConnection() as HttpURLConnection
