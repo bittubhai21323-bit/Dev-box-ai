@@ -29,12 +29,20 @@ import com.example.devboxai.controller.VoiceCommandManager
  * 2. onTaskRemoved schedules an immediate restart (vivo kills services
  *    when the app is swiped away from recents).
  * 3. BootReceiver restarts it after reboot.
- * 4. The recognizer loop restarts itself after every result/error, and the
+ * 4. DevAccessibilityService starts it whenever accessibility connects —
+ *    Boss's rule: accessibility ON = mic hamesha ON.
+ * 5. The recognizer loop restarts itself after every result/error, and the
  *    recognizer is recreated if it falls into a bad state.
+ * 6. A watchdog checks every 15s: if the recognizer has produced no
+ *    callback for 30s while it should be listening (silent stall — the
+ *    usual reason the mic "band ho gaya" on vivo), it is rebuilt.
  *
  * Mic ownership is coordinated through MicCoordinator: while the chat mic
  * or a voice command is capturing, wake listening pauses and resumes
  * automatically right after — the mic never "stays off".
+ *
+ * One-breath commands: "Hey DevBox WhatsApp kholo" — the part after the
+ * wake word is executed directly, no second utterance needed.
  */
 class WakeWordService : Service() {
 
@@ -44,6 +52,7 @@ class WakeWordService : Service() {
     // so the two recognizers never fight over the microphone.
     private var wakePaused = false
     private var consecutiveErrors = 0
+    @Volatile private var lastActivityMs = SystemClock.elapsedRealtime()
     private val handler = Handler(Looper.getMainLooper())
     private lateinit var manager: VoiceCommandManager
 
@@ -54,37 +63,37 @@ class WakeWordService : Service() {
         "oye devbox", "arre devbox"
     )
 
+    /** Watchdog: rebuild the recognizer if it silently stalls. */
+    private val watchdog = object : Runnable {
+        override fun run() {
+            if (!listening) return
+            val now = SystemClock.elapsedRealtime()
+            if (!wakePaused && MicCoordinator.wakeShouldListen() &&
+                now - lastActivityMs > 30_000
+            ) {
+                recreateRecognizer()
+                restart()
+            }
+            handler.postDelayed(this, 15_000)
+        }
+    }
+
     private val listener = object : RecognitionListener {
         override fun onResults(r: Bundle?) {
+            lastActivityMs = SystemClock.elapsedRealtime()
+            if (wakePaused) return
             consecutiveErrors = 0
             val text = r?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                 ?.joinToString(" ")?.lowercase().orEmpty()
 
             if (keywords.any { text.contains(it) }) {
-                // Pause wake listening while the command runs — one mic user at a time
-                wakePaused = true
-                MicCoordinator.pauseWake()
-                try { recognizer?.cancel() } catch (_: Exception) {}
-                NotificationHelper.show(this@WakeWordService, "DevBox", "Boss woke up ✨")
-                manager.greet { _, resp, _ ->
-                    NotificationHelper.show(this@WakeWordService, "DevBox says", resp)
-                }
-                // Listen only after the greeting TTS has finished speaking,
-                // otherwise the recognizer hears DevBox's own voice.
-                waitForTtsThenListen(0)
-                // Safety: never stay paused forever if the command flow stalls
-                handler.postDelayed({
-                    if (wakePaused) {
-                        wakePaused = false
-                        MicCoordinator.resumeWake()
-                        restart()
-                    }
-                }, 45_000)
+                onWakeDetected(text)
             } else {
                 restart()
             }
         }
         override fun onError(error: Int) {
+            lastActivityMs = SystemClock.elapsedRealtime()
             if (wakePaused) return
             consecutiveErrors++
             if (consecutiveErrors >= 6) {
@@ -98,13 +107,75 @@ class WakeWordService : Service() {
             val delay = if (error == 8 || error == 5) 2000L else 800L
             handler.postDelayed({ restart() }, delay)
         }
-        override fun onReadyForSpeech(p: Bundle?) {}
-        override fun onBeginningOfSpeech() {}
+        override fun onReadyForSpeech(p: Bundle?) {
+            lastActivityMs = SystemClock.elapsedRealtime()
+        }
+        override fun onBeginningOfSpeech() {
+            lastActivityMs = SystemClock.elapsedRealtime()
+        }
         override fun onRmsChanged(v: Float) {}
         override fun onBufferReceived(b: ByteArray?) {}
         override fun onEndOfSpeech() {}
-        override fun onPartialResults(p: Bundle?) {}
+        override fun onPartialResults(p: Bundle?) {
+            lastActivityMs = SystemClock.elapsedRealtime()
+            if (wakePaused) return
+            val text = p?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                ?.joinToString(" ")?.lowercase()?.trim().orEmpty()
+            // Fast path: bare wake word heard — respond now, don't wait for
+            // the final result. If more words follow the keyword, onResults
+            // handles the full one-breath command instead.
+            if (text.isNotEmpty() && keywords.any { text == it }) onWakeDetected(text)
+        }
         override fun onEvent(t: Int, p: Bundle?) {}
+    }
+
+    /** Wake word heard: run the command in the same breath, or greet + listen. */
+    private fun onWakeDetected(text: String) {
+        if (wakePaused) return
+        wakePaused = true
+        MicCoordinator.pauseWake()
+        try { recognizer?.cancel() } catch (_: Exception) {}
+
+        val cmd = extractCommand(text)
+        if (cmd.length >= 3) {
+            // "Hey DevBox WhatsApp kholo" — follow the instruction directly
+            NotificationHelper.show(this, "DevBox", "Command: $cmd")
+            manager.execute(cmd) { c, res, lang ->
+                NotificationHelper.show(this, "Command ($lang)", "$c → $res")
+                wakePaused = false
+                MicCoordinator.resumeWake()
+                restart()
+            }
+        } else {
+            NotificationHelper.show(this, "DevBox", "Boss woke up ✨")
+            manager.greet { _, resp, _ ->
+                NotificationHelper.show(this, "DevBox says", resp)
+            }
+            // Listen only after the greeting TTS has finished speaking,
+            // otherwise the recognizer hears DevBox's own voice.
+            waitForTtsThenListen(0)
+        }
+        // Safety: never stay paused forever if the command flow stalls
+        handler.postDelayed({
+            if (wakePaused) {
+                wakePaused = false
+                MicCoordinator.resumeWake()
+                restart()
+            }
+        }, 45_000)
+    }
+
+    /** Everything spoken after the wake word is the command. */
+    private fun extractCommand(text: String): String {
+        var t = text.lowercase()
+        for (k in keywords.sortedByDescending { it.length }) {
+            val idx = t.indexOf(k)
+            if (idx >= 0) {
+                t = t.substring(idx + k.length)
+                break
+            }
+        }
+        return t.trim().trim(',', ' ').trim()
     }
 
     /** Poll until TTS finishes (max ~6s), then run the command listener. */
@@ -131,6 +202,7 @@ class WakeWordService : Service() {
                 setRecognitionListener(listener)
             }
         } catch (_: Exception) { null }
+        lastActivityMs = SystemClock.elapsedRealtime()
     }
 
     private fun restart() {
@@ -148,7 +220,10 @@ class WakeWordService : Service() {
             handler.postDelayed({
                 if (!listening || wakePaused) return@postDelayed
                 if (!MicCoordinator.wakeShouldListen()) return@postDelayed
-                try { recognizer?.startListening(intent) } catch (_: Exception) {}
+                try {
+                    recognizer?.startListening(intent)
+                    lastActivityMs = SystemClock.elapsedRealtime()
+                } catch (_: Exception) {}
             }, 350)
         } catch (_: Exception) {}
     }
@@ -184,6 +259,7 @@ class WakeWordService : Service() {
 
         recreateRecognizer()
         restart()
+        handler.postDelayed(watchdog, 15_000)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -211,6 +287,7 @@ class WakeWordService : Service() {
 
     override fun onDestroy() {
         listening = false
+        handler.removeCallbacks(watchdog)
         MicCoordinator.onWakePauseChanged = null
         recognizer?.destroy()
         if (this::manager.isInitialized) manager.shutdown()

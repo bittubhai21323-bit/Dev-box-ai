@@ -2,6 +2,7 @@ package com.example.devboxai
 
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
+import android.content.Intent
 import android.graphics.Path
 import android.os.Bundle
 import android.view.accessibility.AccessibilityEvent
@@ -22,6 +23,12 @@ class DevAccessibilityService : AccessibilityService() {
         instance = this
         val app = application as DevBoxApp
         guardian = ProcessGuardian(this, app.db.blockedAppDao(), app.db.securityLogDao())
+        // Boss's rule: accessibility ON = mic hamesha ON. Whenever Android
+        // (re)connects this service, make sure the always-on wake-word mic
+        // is running too. Starting an already-running service is harmless.
+        try {
+            startForegroundService(Intent(this, com.example.devboxai.voice.WakeWordService::class.java))
+        } catch (_: Exception) {}
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {

@@ -174,9 +174,31 @@ class PhoneController(private val context: Context) {
         return "Dialing $clean"
     }
 
-    private fun callContact(name: String): String =
-        if (name.matches(Regex("""[\d+\- ]+"""))) dial(name)
-        else "Contact '$name' → contacts app open karo"
+    private fun callContact(name: String): String {
+        if (name.matches(Regex("""[\d+\- ]+"""))) return dial(name)
+        val number = findContactNumber(name)
+            ?: return "Contact nahi mila: $name"
+        val clean = number.replace(Regex("[^+\\d]"), "")
+        val canCall = context.checkSelfPermission(android.Manifest.permission.CALL_PHONE) ==
+            android.content.pm.PackageManager.PERMISSION_GRANTED
+        val action = if (canCall) Intent.ACTION_CALL else Intent.ACTION_DIAL
+        context.startActivity(
+            Intent(action, Uri.parse("tel:$clean"))
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        )
+        return "Calling $name"
+    }
+
+    private fun findContactNumber(name: String): String? {
+        return try {
+            val uri = android.provider.ContactsContract.CommonDataKinds.Phone.CONTENT_URI
+            val proj = arrayOf(android.provider.ContactsContract.CommonDataKinds.Phone.NUMBER)
+            val sel = "${android.provider.ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME} LIKE ?"
+            context.contentResolver.query(uri, proj, sel, arrayOf("%$name%"), null)?.use { c ->
+                if (c.moveToFirst()) c.getString(0) else null
+            }
+        } catch (_: Exception) { null }
+    }
 
     private fun sendSms(to: String, body: String): String {
         context.startActivity(

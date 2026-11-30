@@ -68,6 +68,14 @@ object VoiceCommandParser {
         if (Regex("""flashlight on|torch on|flashlight chalu|light on""").containsMatchIn(text)) return PhoneIntent.FlashlightOn
         if (Regex("""flashlight off|torch off|flashlight band|light off""").containsMatchIn(text)) return PhoneIntent.FlashlightOff
 
+        if (Regex("""gaana|gana|music|sangeet""").containsMatchIn(text) &&
+            Regex("""bajao|chalao|play|sunao|lagao""").containsMatchIn(text))
+            return PhoneIntent.OpenApp("spotify")
+        if (Regex("""photo khicho|photo kheecho|tasveer khicho""").containsMatchIn(text))
+            return PhoneIntent.OpenApp("camera")
+        if (Regex("""^(?:app\s+)?band karo$|close (?:app|karo)""").containsMatchIn(text))
+            return PhoneIntent.Home
+
         if (Regex("""scroll down|neeche scroll""").containsMatchIn(text)) return PhoneIntent.Scroll(true)
         if (Regex("""scroll up|upar scroll""").containsMatchIn(text)) return PhoneIntent.Scroll(false)
 
@@ -80,10 +88,23 @@ object VoiceCommandParser {
             return PhoneIntent.TypeText(it.groupValues[1])
         }
 
+        // Hindi call forms: "Ramesh ko call karo", "call karo Ramesh ko"
+        Regex("""(.+?)\s+ko\s+(?:call|phone)\s*(?:karo)?$""").find(text)?.let {
+            return PhoneIntent.Call(it.groupValues[1].trim())
+        }
+        Regex("""(?:call|phone)\s+karo\s+(.+?)(?:\s+ko)?$""").find(text)?.let {
+            return PhoneIntent.Call(it.groupValues[1].trim())
+        }
+
         Regex("""(?:call|phone|dial)\s+(.+)""").find(text)?.let {
             val who = it.groupValues[1].trim()
             return if (who.matches(Regex("""[\d+\- ]+"""))) PhoneIntent.Dial(who)
             else PhoneIntent.Call(who)
+        }
+
+        // Hindi SMS form: "message bhejo Ramesh ko kal aana"
+        Regex("""(?:message|sms)\s+(?:bhejo|bhej)\s+(\S+)\s+ko\s+(.+)""").find(text)?.let {
+            return PhoneIntent.Sms(it.groupValues[1], it.groupValues[2])
         }
 
         Regex("""(?:send sms to|sms to|message)\s+(\S+)\s+(?:saying|saying:|that|:)\s+(.+)""").find(text)?.let {
