@@ -63,6 +63,7 @@ private fun Root() {
             Triple("hud",          "HUD",     Icons.Default.Radar),
             Triple("chat",         "AI",      Icons.Default.Chat),
             Triple("security",     "Shield",  Icons.Default.Shield),
+            Triple("scanner",      "Scanner", Icons.Default.DocumentScanner),
             Triple("hacker",       "Hack",    Icons.Default.BugReport),
             Triple("seekho",       "Seekho",  Icons.Default.School),
             Triple("tools",        "Tools",   Icons.Default.Handyman),
@@ -188,6 +189,7 @@ private fun Root() {
             composable("terminal")     { TerminalScreen() }
             composable("chat")         { ChatScreen() }
             composable("security")     { SecurityScreen() }
+            composable("scanner")      { ScannerScreen() }
             composable("hacker")       { HackerToolsScreen() }
             composable("seekho")       { CyberLearnScreen() }
             composable("tools")        { DailyToolsScreen() }

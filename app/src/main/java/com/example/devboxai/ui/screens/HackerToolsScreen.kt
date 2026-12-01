@@ -34,16 +34,8 @@ fun HackerToolsScreen() {
     var b64Out by rememberSaveable { mutableStateOf("") }
     var dnsInput by rememberSaveable { mutableStateOf("") }
     var dnsOut by rememberSaveable { mutableStateOf("") }
-    var portHost by rememberSaveable { mutableStateOf("") }
-    var portNum by rememberSaveable { mutableStateOf("80") }
-    var portOut by rememberSaveable { mutableStateOf("") }
-    var wifiOut by rememberSaveable { mutableStateOf("") }
-    var auditOut by rememberSaveable { mutableStateOf("") }
-    var scamInput by rememberSaveable { mutableStateOf("") }
-    var scamOut by rememberSaveable { mutableStateOf("") }
     var leakInput by rememberSaveable { mutableStateOf("") }
     var leakOut by rememberSaveable { mutableStateOf("") }
-    var permOut by rememberSaveable { mutableStateOf("") }
 
     @Composable
     fun Out(text: String) {
@@ -181,49 +173,6 @@ fun HackerToolsScreen() {
         }
         Spacer(Modifier.height(10.dp))
 
-        // Port Check
-        Card(Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(12.dp)) {
-                Text("🔌 Port Checker", style = MaterialTheme.typography.titleSmall)
-                Text("Sirf apne network/devices par use karo.", style = MaterialTheme.typography.bodySmall)
-                OutlinedTextField(
-                    value = portHost, onValueChange = { portHost = it },
-                    label = { Text("Host / IP") },
-                    modifier = Modifier.fillMaxWidth(), singleLine = true
-                )
-                OutlinedTextField(
-                    value = portNum, onValueChange = { portNum = it.filter { c -> c.isDigit() } },
-                    label = { Text("Port (jaise 80, 443, 22)") },
-                    modifier = Modifier.fillMaxWidth(), singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number)
-                )
-                Button(onClick = {
-                    scope.launch {
-                        portOut = "Checking…"
-                        portOut = HackerTools.portCheck(portHost, portNum.toIntOrNull() ?: 80)
-                    }
-                }) { Text("Check") }
-                Out(portOut)
-            }
-        }
-        Spacer(Modifier.height(10.dp))
-
-        // Scam Checker
-        Card(Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(12.dp)) {
-                Text("🚨 Scam SMS / Link Checker", style = MaterialTheme.typography.titleSmall)
-                Text("Shak wala SMS ya message yahan paste karo, DevBox batayega fraud hai ya nahi.", style = MaterialTheme.typography.bodySmall)
-                OutlinedTextField(
-                    value = scamInput, onValueChange = { scamInput = it },
-                    label = { Text("SMS / message paste karo") },
-                    modifier = Modifier.fillMaxWidth(), minLines = 3
-                )
-                Button(onClick = { scamOut = HackerTools.scamCheck(scamInput) }) { Text("Check karo") }
-                Out(scamOut)
-            }
-        }
-        Spacer(Modifier.height(10.dp))
-
         // Password Leak Check
         Card(Modifier.fillMaxWidth()) {
             Column(Modifier.padding(12.dp)) {
@@ -242,37 +191,6 @@ fun HackerToolsScreen() {
         }
         Spacer(Modifier.height(10.dp))
 
-        // App Permission Audit
-        Card(Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(12.dp)) {
-                Text("📋 App Permission Audit", style = MaterialTheme.typography.titleSmall)
-                Text("Kaun si apps tumhara SMS, mic, camera, location dekh sakti hain.", style = MaterialTheme.typography.bodySmall)
-                Button(onClick = {
-                    scope.launch { permOut = "Checking…"; permOut = HackerTools.appPermissionAudit(context) }
-                }) { Text("Audit karo") }
-                Out(permOut)
-            }
-        }
-        Spacer(Modifier.height(10.dp))
-
-        // WiFi
-        Card(Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(12.dp)) {
-                Text("📶 WiFi Scanner", style = MaterialTheme.typography.titleSmall)
-                Button(onClick = { wifiOut = HackerTools.wifiInfo(context) }) { Text("Scan") }
-                Out(wifiOut)
-            }
-        }
-        Spacer(Modifier.height(10.dp))
-
-        // Security Audit
-        Card(Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(12.dp)) {
-                Text("🛡 Phone Security Audit", style = MaterialTheme.typography.titleSmall)
-                Button(onClick = { auditOut = HackerTools.securityAudit(context) }) { Text("Audit karo") }
-                Out(auditOut)
-            }
-        }
         Spacer(Modifier.height(16.dp))
     }
 }

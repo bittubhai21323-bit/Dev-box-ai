@@ -19,7 +19,6 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import com.example.devboxai.DevBoxApp
 import com.example.devboxai.security.AppBlocker
-import com.example.devboxai.security.ProcessGuardian
 import com.example.devboxai.security.RootProcessManager
 import kotlinx.coroutines.launch
 
@@ -29,10 +28,9 @@ fun SecurityScreen() {
     val app = context.applicationContext as DevBoxApp
     val scope = rememberCoroutineScope()
     val blocker = remember { AppBlocker(context, app.db.blockedAppDao()) }
-    val guardian = remember { ProcessGuardian(context, app.db.blockedAppDao(), app.db.securityLogDao()) }
 
     var tab by rememberSaveable { mutableStateOf(0) }
-    val tabs = listOf("Blocked", "Scanner", "Web Scan", "Logs", "Root Ops")
+    val tabs = listOf("Blocked", "Logs", "Root Ops")
 
     Column(Modifier.fillMaxSize()) {
         TabRow(selectedTabIndex = tab) {
@@ -40,10 +38,8 @@ fun SecurityScreen() {
         }
         when (tab) {
             0 -> BlockedTab(app, blocker, scope)
-            1 -> ScannerTab(guardian, scope)
-            2 -> WebScanTab()
-            3 -> LogsTab(app)
-            4 -> RootOpsTab(context)
+            1 -> LogsTab(app)
+            2 -> RootOpsTab(context)
         }
     }
 }
@@ -133,57 +129,6 @@ private fun AppPickerDialog(blocker: AppBlocker, onDismiss: () -> Unit, onPick: 
         confirmButton = {},
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
     )
-}
-
-@Composable
-private fun ScannerTab(guardian: ProcessGuardian, scope: kotlinx.coroutines.CoroutineScope) {
-    // State holder me hai — tab badalne par scan/result gayab nahi hoga
-    val state = com.example.devboxai.security.AppScanState
-
-    Column(Modifier.fillMaxSize().padding(12.dp)) {
-        Button(onClick = { state.startScan(guardian) }, enabled = !state.scanning, modifier = Modifier.fillMaxWidth()) {
-            Text(if (state.scanning) "Scanning…" else "Scan all apps")
-        }
-        if (state.scanned && state.results.isEmpty() && !state.scanning) {
-            Text("✓ Koi risky app nahi mila", style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 8.dp))
-        }
-        Spacer(Modifier.height(12.dp))
-        LazyColumn {
-            items(state.results, key = { it.packageName }) { r ->
-                Card(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
-                    Column(Modifier.padding(12.dp)) {
-                        Text(r.label, style = MaterialTheme.typography.titleSmall)
-                        Text(r.packageName, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace)
-                        r.risks.forEach { risk -> Text("⚠ $risk", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun WebScanTab() {
-    val state = com.example.devboxai.security.WebScanState
-    Column(Modifier.fillMaxSize().padding(12.dp)) {
-        Text("🌐 Website Scan — URL dalo, website ki jaankari aur security grade milega", style = MaterialTheme.typography.bodySmall)
-        Spacer(Modifier.height(8.dp))
-        OutlinedTextField(
-            value = state.url, onValueChange = { state.url = it },
-            label = { Text("Website URL (jaise https://example.com)") },
-            modifier = Modifier.fillMaxWidth(), singleLine = true
-        )
-        Button(
-            onClick = { state.startScan() },
-            enabled = !state.scanning && state.url.isNotBlank(),
-            modifier = Modifier.fillMaxWidth()
-        ) { Text(if (state.scanning) "Scanning…" else "Scan karo") }
-        Spacer(Modifier.height(8.dp))
-        Text(
-            state.report, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall,
-            modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState())
-        )
-    }
 }
 
 @Composable
