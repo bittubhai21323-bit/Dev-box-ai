@@ -1,24 +1,28 @@
 package com.example.devboxai.ui.screens
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
@@ -31,7 +35,10 @@ import java.io.File
 
 private val TermGreen = Color(0xFF33FF66)
 private val TermCyan = Color(0xFF00E5FF)
+private val TermWhite = Color(0xFFE6E6E6)
+private val TermGray = Color(0xFF8C8C8C)
 private val TermBg = Color(0xFF050505)
+private val TermBarBg = Color(0xFF1C1C1C)
 
 private data class TermLine(val text: String, val isCommand: Boolean = false)
 
@@ -46,7 +53,8 @@ private val stringListSaver = androidx.compose.runtime.saveable.listSaver<List<S
 )
 
 /**
- * Kali-style in-app terminal.
+ * Kali-style in-app terminal — asli terminal jaisa look:
+ * title bar, do-line Kali prompt, bina box ke seedha typing.
  * Local mode runs Android shell commands directly; Termux mode runs full
  * Linux commands through the Termux app when it is installed.
  */
@@ -66,7 +74,11 @@ fun TerminalScreen() {
     var lines by rememberSaveable(stateSaver = termLineSaver) {
         mutableStateOf(
             listOf(
-                TermLine("DevBox Kali Terminal v1.0"),
+                TermLine("╔══════════════════════════════╗"),
+                TermLine("║   DEVBOX  KALI  TERMINAL     ║"),
+                TermLine("╚══════════════════════════════╝"),
+                TermLine(""),
+                TermLine("DevBox Kali Terminal v2.0"),
                 TermLine("Type 'help' for commands. Mode: ${if (termuxInstalled) "Local shell (Termux available)" else "Local shell"}"),
                 TermLine("")
             )
@@ -75,11 +87,13 @@ fun TerminalScreen() {
     var history by rememberSaveable(stateSaver = stringListSaver) { mutableStateOf(listOf<String>()) }
     var historyIndex by rememberSaveable { mutableStateOf(-1) }
     val listState = rememberLazyListState()
+    val focusRequester = remember { FocusRequester() }
 
-    fun prompt(): String = if (useTermux) {
-        val d = if (termuxDir.isBlank()) "~" else File(termuxDir).name.ifBlank { "/" }
-        "devbox@termux:$d$ "
-    } else "devbox@kali:${workDir.name}$ "
+    fun dirName(): String = if (useTermux) {
+        if (termuxDir.isBlank()) "~" else File(termuxDir).name.ifBlank { "/" }
+    } else workDir.name.ifBlank { "/" }
+
+    fun hostName(): String = if (useTermux) "devbox@termux" else "devbox@kali"
 
     fun append(text: String, isCommand: Boolean = false) {
         lines = lines + TermLine(text, isCommand)
@@ -90,7 +104,8 @@ fun TerminalScreen() {
         if (cmd.isBlank() || busy) return
         history = listOf(cmd) + history
         historyIndex = -1
-        append(prompt() + cmd, isCommand = true)
+        append("┌──(${hostName()})-[${dirName()}]", isCommand = true)
+        append("└─$ $cmd", isCommand = true)
 
         when {
             cmd == "clear" -> { lines = emptyList(); return }
@@ -103,7 +118,7 @@ fun TerminalScreen() {
                       ping -c3 8.8.8.8, ip addr, getprop <name>
                       clear — screen saaf karo
                       exit — (sirf screen par)
-                    Upar wale switch se Termux mode on karo to
+                    Neeche wali bar se Termux mode on karo to
                     python, git, nmap jaise poore Linux tools chalenge.
                     """.trimIndent()
                 )
@@ -158,98 +173,121 @@ fun TerminalScreen() {
         }
     }
 
-    LaunchedEffect(lines.size) {
-        if (lines.isNotEmpty()) listState.animateScrollToItem(lines.size - 1)
+    LaunchedEffect(lines.size, busy) {
+        // +2 = active prompt ki do line
+        listState.animateScrollToItem(lines.size + 1)
     }
+    LaunchedEffect(Unit) { focusRequester.requestFocus() }
 
-    Column(Modifier.fillMaxSize().background(TermBg).padding(10.dp)) {
-        // Mode switch
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("Local shell", color = if (!useTermux) TermGreen else Color.Gray, fontFamily = FontFamily.Monospace, fontSize = 12.sp)
-            Switch(
-                checked = useTermux,
-                onCheckedChange = { v ->
-                    if (v && !termuxInstalled) {
-                        append("Termux installed nahi hai — F-Droid se lagao, phir ye mode chalega.")
-                    } else {
-                        useTermux = v
-                        append(if (v) "── Termux mode ON ──" else "── Local shell mode ──")
-                    }
-                },
-                modifier = Modifier.padding(horizontal = 6.dp)
+    Column(Modifier.fillMaxSize().background(TermBg)) {
+        // Title bar — asli terminal window jaisi
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.fillMaxWidth().background(TermBarBg).padding(horizontal = 12.dp, vertical = 8.dp)
+        ) {
+            Box(Modifier.size(12.dp).background(Color(0xFFFF5F56), CircleShape))
+            Spacer(Modifier.width(8.dp))
+            Box(Modifier.size(12.dp).background(Color(0xFFFFBD2E), CircleShape))
+            Spacer(Modifier.width(8.dp))
+            Box(Modifier.size(12.dp).background(Color(0xFF27C93F), CircleShape))
+            Spacer(Modifier.width(14.dp))
+            Text(
+                "${hostName()}: ${dirName()}",
+                color = TermGray, fontFamily = FontFamily.Monospace, fontSize = 13.sp
             )
-            Text("Termux", color = if (useTermux) TermCyan else Color.Gray, fontFamily = FontFamily.Monospace, fontSize = 12.sp)
             Spacer(Modifier.weight(1f))
             if (busy) CircularProgressIndicator(Modifier.size(16.dp), color = TermGreen, strokeWidth = 2.dp)
         }
 
-        // Quick commands
-        val quick = listOf("ls", "pwd", "whoami", "uname -a", "df -h", "free -m", "ps", "ip addr", "ping -c3 8.8.8.8", "clear")
-        LazyRow(
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            contentPadding = PaddingValues(vertical = 6.dp)
-        ) {
-            items(quick) { q ->
-                FilterChip(
-                    selected = false,
-                    onClick = { runCommand(q) },
-                    label = { Text(q, fontFamily = FontFamily.Monospace, fontSize = 11.sp) }
-                )
-            }
-        }
-
-        // Output
+        // Output + active prompt (tap karne par typing shuru)
         LazyColumn(
             state = listState,
             modifier = Modifier.weight(1f).fillMaxWidth()
+                .clickable { focusRequester.requestFocus() }
+                .padding(horizontal = 10.dp, vertical = 6.dp)
         ) {
             items(lines) { line ->
+                val color = when {
+                    line.text.startsWith("┌──") -> TermCyan
+                    line.text.startsWith("╔") || line.text.startsWith("║") || line.text.startsWith("╚") -> TermCyan
+                    line.isCommand -> TermWhite
+                    else -> TermGreen
+                }
                 Text(
                     line.text,
-                    color = if (line.isCommand) TermCyan else TermGreen,
+                    color = color,
                     fontFamily = FontFamily.Monospace,
                     fontSize = 12.sp,
                     modifier = Modifier.horizontalScroll(rememberScrollState())
                 )
             }
-        }
-
-        // Input row
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(prompt(), color = TermCyan, fontFamily = FontFamily.Monospace, fontSize = 12.sp)
-            OutlinedTextField(
-                value = input,
-                onValueChange = { input = it },
-                modifier = Modifier.weight(1f),
-                singleLine = true,
-                textStyle = LocalTextStyle.current.copy(
-                    color = TermGreen, fontFamily = FontFamily.Monospace, fontSize = 13.sp
-                ),
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                keyboardActions = KeyboardActions(onDone = {
-                    runCommand(input); input = ""
-                }),
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedBorderColor = TermGreen,
-                    unfocusedBorderColor = Color.DarkGray,
-                    cursorColor = TermGreen
+            // Active prompt — Kali style do line
+            item {
+                Text(
+                    "┌──(${hostName()})-[${dirName()}]",
+                    color = TermCyan, fontFamily = FontFamily.Monospace, fontSize = 12.sp
                 )
-            )
-            IconButton(onClick = { runCommand(input); input = "" }) {
-                Icon(Icons.Default.PlayArrow, "Run", tint = TermGreen)
+            }
+            item {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("└─$ ", color = TermWhite, fontFamily = FontFamily.Monospace, fontSize = 12.sp)
+                    BasicTextField(
+                        value = input,
+                        onValueChange = { input = it },
+                        modifier = Modifier.weight(1f).focusRequester(focusRequester),
+                        singleLine = true,
+                        textStyle = TextStyle(
+                            color = TermGreen, fontFamily = FontFamily.Monospace, fontSize = 13.sp
+                        ),
+                        cursorBrush = SolidColor(TermGreen),
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                        keyboardActions = KeyboardActions(onDone = {
+                            runCommand(input); input = ""
+                        })
+                    )
+                }
             }
         }
 
-        // History navigation
-        if (history.isNotEmpty()) {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                TextButton(onClick = {
+        // Bottom bar — terminal style, bina app wale button ke
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.fillMaxWidth().background(TermBarBg).padding(horizontal = 10.dp, vertical = 4.dp)
+        ) {
+            Text(
+                "[Local]",
+                color = if (!useTermux) TermGreen else TermGray,
+                fontFamily = FontFamily.Monospace, fontSize = 12.sp,
+                modifier = Modifier.clickable {
+                    if (useTermux) { useTermux = false; append("── Local shell mode ──") }
+                }.padding(6.dp)
+            )
+            Text(
+                "[Termux]",
+                color = if (useTermux) TermCyan else TermGray,
+                fontFamily = FontFamily.Monospace, fontSize = 12.sp,
+                modifier = Modifier.clickable {
+                    if (!useTermux) {
+                        if (!termuxInstalled) append("Termux installed nahi hai — F-Droid se lagao, phir ye mode chalega.")
+                        else { useTermux = true; append("── Termux mode ON ──") }
+                    }
+                }.padding(6.dp)
+            )
+            Spacer(Modifier.weight(1f))
+            Text(
+                "▲",
+                color = TermCyan, fontFamily = FontFamily.Monospace, fontSize = 14.sp,
+                modifier = Modifier.clickable {
                     if (historyIndex < history.size - 1) {
                         historyIndex++
                         input = history[historyIndex]
                     }
-                }) { Text("▲ purana", color = TermCyan, fontFamily = FontFamily.Monospace, fontSize = 11.sp) }
-                TextButton(onClick = {
+                }.padding(horizontal = 10.dp, vertical = 6.dp)
+            )
+            Text(
+                "▼",
+                color = TermCyan, fontFamily = FontFamily.Monospace, fontSize = 14.sp,
+                modifier = Modifier.clickable {
                     if (historyIndex > 0) {
                         historyIndex--
                         input = history[historyIndex]
@@ -257,8 +295,14 @@ fun TerminalScreen() {
                         historyIndex = -1
                         input = ""
                     }
-                }) { Text("▼ naya", color = TermCyan, fontFamily = FontFamily.Monospace, fontSize = 11.sp) }
-            }
+                }.padding(horizontal = 10.dp, vertical = 6.dp)
+            )
+            Text(
+                "⏎",
+                color = TermGreen, fontFamily = FontFamily.Monospace, fontSize = 14.sp,
+                modifier = Modifier.clickable { runCommand(input); input = "" }
+                    .padding(horizontal = 10.dp, vertical = 6.dp)
+            )
         }
     }
 }

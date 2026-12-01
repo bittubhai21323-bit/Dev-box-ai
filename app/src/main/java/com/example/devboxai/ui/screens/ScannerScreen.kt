@@ -199,6 +199,11 @@ private fun ScanToolsTab() {
                 OutlinedButton(onClick = { uriHandler.openUri("https://myaccount.google.com/permissions") }) {
                     Text("Mere Google se judi websites dekho")
                 }
+                Spacer(Modifier.height(4.dp))
+                Text("Tumhara account kaun-kaun se device me login hai aur kis sheher se — ye bhi Google ke official page par dikhta hai. Anjaan device dikhe to wahi se sign out kar sakte ho.", style = MaterialTheme.typography.bodySmall)
+                OutlinedButton(onClick = { uriHandler.openUri("https://myaccount.google.com/device-activity") }) {
+                    Text("Mere Devices dekho (kahan login hai)")
+                }
             }
         }
         Spacer(Modifier.height(10.dp))

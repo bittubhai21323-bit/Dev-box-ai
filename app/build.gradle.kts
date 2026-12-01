@@ -36,8 +36,8 @@ android {
         applicationId = "com.example.devboxai"
         minSdk = 26
         targetSdk = 35
-        versionCode = 21
-        versionName = "21.0"
+        versionCode = 22
+        versionName = "22.0"
     }
     buildTypes {
         release { isMinifyEnabled = false }
