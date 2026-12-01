@@ -7,6 +7,8 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.media.AudioManager
+import android.media.AudioPlaybackConfiguration
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -70,6 +72,29 @@ class WakeWordService : Service() {
     }
     private val handler = Handler(Looper.getMainLooper())
     private lateinit var manager: VoiceCommandManager
+    private var audioManager: AudioManager? = null
+
+    /**
+     * Boss's report (2026-12-01): "Dev open karne ke baad YouTube open karte
+     * hi YouTube ka awaz nahi aati" — the always-on recognizer loop keeps
+     * grabbing the audio session, so other apps' media gets ducked/muted.
+     * Fix: watch for active media playback; while anything is playing
+     * (YouTube, music, even our own TTS), pause recognition so media sound
+     * is normal, and resume the moment playback stops. The service itself
+     * stays ON the whole time.
+     */
+    private val playbackCallback = object : AudioManager.AudioPlaybackCallback() {
+        override fun onPlaybackConfigChanged(configs: MutableList<AudioPlaybackConfiguration>?) {
+            val playing = !configs.isNullOrEmpty()
+            if (playing == MicCoordinator.mediaPlaying) return
+            MicCoordinator.mediaPlaying = playing
+            if (playing) {
+                try { recognizer?.cancel() } catch (_: Exception) {}
+            } else {
+                restart()
+            }
+        }
+    }
 
     private val keywords = listOf(
         "hey devbox", "hi devbox", "ok devbox", "devbox",
@@ -275,6 +300,14 @@ class WakeWordService : Service() {
             }
         }
 
+        // Pause recognition while media plays (YouTube sound fix, 2026-12-01)
+        try {
+            audioManager = getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+            audioManager?.registerAudioPlaybackCallback(playbackCallback, handler)
+            MicCoordinator.mediaPlaying =
+                !(audioManager?.activePlaybackConfigurations.isNullOrEmpty())
+        } catch (_: Exception) {}
+
         recreateRecognizer()
         restart()
         handler.postDelayed(watchdog, 15_000)
@@ -307,6 +340,8 @@ class WakeWordService : Service() {
         listening = false
         handler.removeCallbacks(watchdog)
         handler.removeCallbacks(safetyCheck)
+        try { audioManager?.unregisterAudioPlaybackCallback(playbackCallback) } catch (_: Exception) {}
+        MicCoordinator.mediaPlaying = false
         MicCoordinator.onWakePauseChanged = null
         recognizer?.destroy()
         if (this::manager.isInitialized) manager.shutdown()

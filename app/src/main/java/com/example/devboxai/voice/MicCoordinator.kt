@@ -22,6 +22,15 @@ object MicCoordinator {
     /** True while any DevBox TTS is speaking. */
     @Volatile var ttsSpeaking = false
 
+    /**
+     * True while media (YouTube, music, etc.) is playing on the phone.
+     * Boss reported (2026-12-01): after opening DevBox, YouTube sound did
+     * not come — the always-on recognizer loop keeps grabbing the mic/audio
+     * session and ducks other apps' media. While media plays, wake
+     * listening pauses (service stays ON) and resumes when media stops.
+     */
+    @Volatile var mediaPlaying = false
+
     /** True when something explicitly asked wake listening to pause. */
     @Volatile var wakePauseRequested = false
 
@@ -39,5 +48,5 @@ object MicCoordinator {
     }
 
     /** Wake-word listening may run only when nothing else owns the mic. */
-    fun wakeShouldListen(): Boolean = !wakePauseRequested && !chatMicActive
+    fun wakeShouldListen(): Boolean = !wakePauseRequested && !chatMicActive && !mediaPlaying
 }
