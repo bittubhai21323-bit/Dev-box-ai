@@ -131,7 +131,7 @@ private fun Root() {
         drawerState = drawerState,
         drawerContent = {
             // Hacker photo behind the drawer too — no white anywhere (Boss, 2026-12-01)
-            ModalDrawerSheet(containerColor = Color.Transparent) {
+            ModalDrawerSheet(drawerContainerColor = Color.Transparent) {
                 DevBoxBackground {
                     Column(Modifier.fillMaxSize()) {
                         Column(Modifier.padding(16.dp)) {
