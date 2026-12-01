@@ -13,6 +13,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -25,6 +26,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
@@ -35,6 +37,7 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.example.devboxai.firebase.FirebaseConfigStore
+import com.example.devboxai.ui.DevBoxBackground
 import com.example.devboxai.ui.screens.*
 import kotlinx.coroutines.launch
 
@@ -48,7 +51,9 @@ class MainActivity : ComponentActivity() {
         try {
             startForegroundService(Intent(this, com.example.devboxai.voice.WakeWordService::class.java))
         } catch (_: Exception) {}
-        setContent { MaterialTheme { Root() } }
+        // Dark scheme so light text stays readable over the full-screen
+        // hacker photo background (Boss, 2026-12-01).
+        setContent { MaterialTheme(colorScheme = darkColorScheme()) { Root() } }
     }
 }
 
@@ -125,28 +130,36 @@ private fun Root() {
     ModalNavigationDrawer(
         drawerState = drawerState,
         drawerContent = {
-            ModalDrawerSheet {
-                Column(Modifier.padding(16.dp)) {
-                    Text("DevBox AI", style = MaterialTheme.typography.titleLarge)
-                    Spacer(Modifier.padding(4.dp))
-                    Text("Menu", style = MaterialTheme.typography.bodySmall)
-                }
-                items.forEachIndexed { i, (route, label, icon) ->
-                    NavigationDrawerItem(
-                        label = { Text(label) },
-                        icon = { Icon(icon, label) },
-                        selected = selected == i,
-                        onClick = {
-                            goTab(route)
-                            scope.launch { drawerState.close() }
-                        },
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp)
-                    )
+            // Hacker photo behind the drawer too — no white anywhere (Boss, 2026-12-01)
+            ModalDrawerSheet(containerColor = Color.Transparent) {
+                DevBoxBackground {
+                    Column(Modifier.fillMaxSize()) {
+                        Column(Modifier.padding(16.dp)) {
+                            Text("DevBox AI", style = MaterialTheme.typography.titleLarge)
+                            Spacer(Modifier.padding(4.dp))
+                            Text("Menu", style = MaterialTheme.typography.bodySmall)
+                        }
+                        items.forEachIndexed { i, (route, label, icon) ->
+                            NavigationDrawerItem(
+                                label = { Text(label) },
+                                icon = { Icon(icon, label) },
+                                selected = selected == i,
+                                onClick = {
+                                    goTab(route)
+                                    scope.launch { drawerState.close() }
+                                },
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
                 }
             }
         }
     ) {
+    // Full-screen hacker photo behind EVERYTHING (top bar + all sections)
+    DevBoxBackground {
     Scaffold(
+        containerColor = Color.Transparent,
         topBar = {
             TopAppBar(
                 title = {
@@ -175,7 +188,7 @@ private fun Root() {
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.surfaceVariant
+                    containerColor = Color.Transparent
                 )
             )
         }
@@ -207,6 +220,7 @@ private fun Root() {
                 FirebaseSetupScreen(onDone = { nav.popBackStack() })
             }
         }
+    }
     }
     }
 }
