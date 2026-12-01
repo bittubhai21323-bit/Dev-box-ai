@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Send
@@ -78,7 +79,9 @@ fun ChatScreen() {
                         Column {
                             Text(if (m.role == "user") "You (Boss)" else "DevBox",
                                 style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
-                            Text(m.content, style = MaterialTheme.typography.bodyMedium)
+                            SelectionContainer {
+                                Text(m.content, style = MaterialTheme.typography.bodyMedium)
+                            }
                         }
                     }
                 }

@@ -10,6 +10,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
@@ -21,7 +22,9 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.ImeAction
@@ -88,6 +91,7 @@ fun TerminalScreen() {
     var historyIndex by rememberSaveable { mutableStateOf(-1) }
     val listState = rememberLazyListState()
     val focusRequester = remember { FocusRequester() }
+    val clipboard = LocalClipboardManager.current
 
     fun dirName(): String = if (useTermux) {
         if (termuxDir.isBlank()) "~" else File(termuxDir).name.ifBlank { "/" }
@@ -213,13 +217,15 @@ fun TerminalScreen() {
                     line.isCommand -> TermWhite
                     else -> TermGreen
                 }
-                Text(
-                    line.text,
-                    color = color,
-                    fontFamily = FontFamily.Monospace,
-                    fontSize = 12.sp,
-                    modifier = Modifier.horizontalScroll(rememberScrollState())
-                )
+                SelectionContainer {
+                    Text(
+                        line.text,
+                        color = color,
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 12.sp,
+                        modifier = Modifier.horizontalScroll(rememberScrollState())
+                    )
+                }
             }
             // Active prompt — Kali style do line
             item {
@@ -274,6 +280,14 @@ fun TerminalScreen() {
                 }.padding(6.dp)
             )
             Spacer(Modifier.weight(1f))
+            Text(
+                "⧉ Copy",
+                color = TermGreen, fontFamily = FontFamily.Monospace, fontSize = 12.sp,
+                modifier = Modifier.clickable {
+                    clipboard.setText(AnnotatedString(lines.joinToString("\n") { it.text }))
+                    android.widget.Toast.makeText(context, "Terminal output copy ho gaya", android.widget.Toast.LENGTH_SHORT).show()
+                }.padding(horizontal = 8.dp, vertical = 6.dp)
+            )
             Text(
                 "▲",
                 color = TermCyan, fontFamily = FontFamily.Monospace, fontSize = 14.sp,
