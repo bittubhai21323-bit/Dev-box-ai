@@ -66,7 +66,6 @@ private fun Root() {
             Triple("scanner",      "Scanner", Icons.Default.DocumentScanner),
             Triple("hacker",       "Hack",    Icons.Default.BugReport),
             Triple("seekho",       "Seekho",  Icons.Default.School),
-            Triple("tools",        "Tools",   Icons.Default.Handyman),
             Triple("padhai",       "Padhai",  Icons.Default.MenuBook),
             Triple("productivity", "Tasks",   Icons.Default.CheckCircle),
             Triple("files",        "Files",   Icons.Default.Folder),
@@ -192,7 +191,6 @@ private fun Root() {
             composable("scanner")      { ScannerScreen() }
             composable("hacker")       { HackerToolsScreen() }
             composable("seekho")       { CyberLearnScreen() }
-            composable("tools")        { DailyToolsScreen() }
             composable("padhai")       { StudyScreen() }
             composable("productivity") { ProductivityScreen() }
             composable("files")        { FilesScreen() }

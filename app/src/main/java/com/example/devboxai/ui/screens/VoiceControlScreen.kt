@@ -43,6 +43,7 @@ fun VoiceControlScreen() {
     val history = remember { mutableStateListOf<VoiceRow>() }
     var typed by remember { mutableStateOf("") }
     var lastLang by remember { mutableStateOf("—") }
+    var chatting by remember { mutableStateOf(false) }
 
     Column(Modifier.fillMaxSize().padding(12.dp).verticalScroll(rememberScrollState())) {
         Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
@@ -68,9 +69,19 @@ fun VoiceControlScreen() {
         AssistChip(onClick = { }, label = { Text("Last detected: $lastLang", fontFamily = FontFamily.Monospace) })
         Spacer(Modifier.height(10.dp))
 
-        Button(onClick = { manager.listenAndExecute { cmd, res, lang -> lastLang = lang; history.add(0, VoiceRow(cmd, res, lang)) } },
-            modifier = Modifier.fillMaxWidth().height(80.dp)) {
-            Icon(Icons.Default.Mic, null, modifier = Modifier.size(32.dp)); Spacer(Modifier.width(12.dp)); Text("Speak (any language)", style = MaterialTheme.typography.titleMedium)
+        Button(
+            onClick = {
+                chatting = true
+                manager.listenAndChat(
+                    onHistory = { cmd, res, lang -> lastLang = lang; history.add(0, VoiceRow(cmd, res, lang)) },
+                    onEnd = { chatting = false }
+                )
+            },
+            enabled = !chatting,
+            modifier = Modifier.fillMaxWidth().height(80.dp)
+        ) {
+            Icon(Icons.Default.Mic, null, modifier = Modifier.size(32.dp)); Spacer(Modifier.width(12.dp))
+            Text(if (chatting) "Baat chal rahi hai… 'Bas' bolo band karne ke liye" else "Speak — Voice Chat (any language)", style = MaterialTheme.typography.titleMedium)
         }
         Spacer(Modifier.height(8.dp))
 

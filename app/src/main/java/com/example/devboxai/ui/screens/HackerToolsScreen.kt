@@ -20,8 +20,6 @@ fun HackerToolsScreen() {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
-    var ipInput by rememberSaveable { mutableStateOf("") }
-    var ipOut by rememberSaveable { mutableStateOf("") }
     var numInput by rememberSaveable { mutableStateOf("") }
     var numOut by rememberSaveable { mutableStateOf("") }
     var pwInput by rememberSaveable { mutableStateOf("") }
@@ -32,10 +30,6 @@ fun HackerToolsScreen() {
     var hashOut by rememberSaveable { mutableStateOf("") }
     var b64Input by rememberSaveable { mutableStateOf("") }
     var b64Out by rememberSaveable { mutableStateOf("") }
-    var dnsInput by rememberSaveable { mutableStateOf("") }
-    var dnsOut by rememberSaveable { mutableStateOf("") }
-    var leakInput by rememberSaveable { mutableStateOf("") }
-    var leakOut by rememberSaveable { mutableStateOf("") }
 
     @Composable
     fun Out(text: String) {
@@ -54,32 +48,6 @@ fun HackerToolsScreen() {
             style = MaterialTheme.typography.bodySmall
         )
         Spacer(Modifier.height(12.dp))
-
-        // IP Lookup
-        Card(Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(12.dp)) {
-                Text("🌐 IP Lookup", style = MaterialTheme.typography.titleSmall)
-                OutlinedTextField(
-                    value = ipInput, onValueChange = { ipInput = it },
-                    label = { Text("IP address (khaali = apna IP)") },
-                    modifier = Modifier.fillMaxWidth(), singleLine = true
-                )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(onClick = {
-                        scope.launch {
-                            ipOut = "Checking…"
-                            val ip = if (ipInput.isBlank()) HackerTools.myPublicIp() else ipInput
-                            ipOut = if (ip.startsWith("Error")) ip else HackerTools.ipLookup(ip)
-                        }
-                    }) { Text("Lookup") }
-                    OutlinedButton(onClick = {
-                        scope.launch { ipOut = "Apna IP: " + HackerTools.myPublicIp() }
-                    }) { Text("Mera IP") }
-                }
-                Out(ipOut)
-            }
-        }
-        Spacer(Modifier.height(10.dp))
 
         // Number Info
         Card(Modifier.fillMaxWidth()) {
@@ -152,41 +120,6 @@ fun HackerToolsScreen() {
                     OutlinedButton(onClick = { b64Out = HackerTools.base64Decode(b64Input) }) { Text("Decode") }
                 }
                 Out(b64Out)
-            }
-        }
-        Spacer(Modifier.height(10.dp))
-
-        // DNS
-        Card(Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(12.dp)) {
-                Text("🛰 DNS Lookup", style = MaterialTheme.typography.titleSmall)
-                OutlinedTextField(
-                    value = dnsInput, onValueChange = { dnsInput = it },
-                    label = { Text("Website (jaise google.com)") },
-                    modifier = Modifier.fillMaxWidth(), singleLine = true
-                )
-                Button(onClick = {
-                    scope.launch { dnsOut = "Checking…"; dnsOut = HackerTools.dnsLookup(dnsInput) }
-                }) { Text("Lookup") }
-                Out(dnsOut)
-            }
-        }
-        Spacer(Modifier.height(10.dp))
-
-        // Password Leak Check
-        Card(Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(12.dp)) {
-                Text("💧 Password Leak Check", style = MaterialTheme.typography.titleSmall)
-                Text("Password leak hua hai ya nahi — poora password bahar nahi jata, sirf uska chhota hissa jata hai.", style = MaterialTheme.typography.bodySmall)
-                OutlinedTextField(
-                    value = leakInput, onValueChange = { leakInput = it },
-                    label = { Text("Password") },
-                    modifier = Modifier.fillMaxWidth(), singleLine = true
-                )
-                Button(onClick = {
-                    scope.launch { leakOut = "Checking…"; leakOut = HackerTools.passwordLeakCheck(leakInput) }
-                }) { Text("Leak check") }
-                Out(leakOut)
             }
         }
         Spacer(Modifier.height(10.dp))

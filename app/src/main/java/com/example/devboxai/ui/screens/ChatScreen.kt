@@ -49,6 +49,18 @@ fun ChatScreen() {
         if (granted) VoiceInputHelper(context, onResult = { input = it }).start()
     }
 
+    // Voice wale saare features chat section ke andar hi hain (Boss ki baat)
+    var tab by rememberSaveable { mutableStateOf(0) }
+
+    Column(Modifier.fillMaxSize()) {
+        TabRow(selectedTabIndex = tab) {
+            Tab(selected = tab == 0, onClick = { tab = 0 }, text = { Text("Chat") })
+            Tab(selected = tab == 1, onClick = { tab = 1 }, text = { Text("Voice") })
+        }
+        if (tab == 1) {
+            VoiceControlScreen()
+            return@Column
+        }
     Column(Modifier.fillMaxSize().padding(12.dp)) {
         LazyColumn(Modifier.weight(1f)) {
             items(messages) { m ->
@@ -90,6 +102,7 @@ fun ChatScreen() {
                 Icon(Icons.Default.VolumeUp, "Speak")
             }
         }
+    }
     }
     DisposableEffect(Unit) { onDispose { tts.shutdown() } }
 }

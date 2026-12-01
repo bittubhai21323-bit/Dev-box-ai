@@ -26,7 +26,7 @@ fun ScannerScreen() {
     val guardian = remember { ProcessGuardian(context, app.db.blockedAppDao(), app.db.securityLogDao()) }
 
     var tab by rememberSaveable { mutableStateOf(0) }
-    val tabs = listOf("Risky Apps", "Web Scan", "Scan Tools")
+    val tabs = listOf("Risky Apps", "Web Scan", "Scan Tools", "Roz Tools")
 
     Column(Modifier.fillMaxSize()) {
         TabRow(selectedTabIndex = tab) {
@@ -36,6 +36,7 @@ fun ScannerScreen() {
             0 -> RiskyAppsTab(guardian)
             1 -> WebScanTab()
             2 -> ScanToolsTab()
+            3 -> DailyToolsScreen()
         }
     }
 }
@@ -104,6 +105,12 @@ private fun ScanToolsTab() {
     var permOut by rememberSaveable { mutableStateOf("") }
     var wifiOut by rememberSaveable { mutableStateOf("") }
     var auditOut by rememberSaveable { mutableStateOf("") }
+    var ipInput by rememberSaveable { mutableStateOf("") }
+    var ipOut by rememberSaveable { mutableStateOf("") }
+    var dnsInput by rememberSaveable { mutableStateOf("") }
+    var dnsOut by rememberSaveable { mutableStateOf("") }
+    var leakInput by rememberSaveable { mutableStateOf("") }
+    var leakOut by rememberSaveable { mutableStateOf("") }
 
     @Composable
     fun Out(text: String) {
@@ -122,6 +129,49 @@ private fun ScanToolsTab() {
             style = MaterialTheme.typography.bodySmall
         )
         Spacer(Modifier.height(12.dp))
+
+        // IP Lookup
+        Card(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(12.dp)) {
+                Text("🌐 IP Lookup", style = MaterialTheme.typography.titleSmall)
+                OutlinedTextField(
+                    value = ipInput, onValueChange = { ipInput = it },
+                    label = { Text("IP address (khaali = apna IP)") },
+                    modifier = Modifier.fillMaxWidth(), singleLine = true
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(onClick = {
+                        scope.launch {
+                            ipOut = "Checking…"
+                            val ip = if (ipInput.isBlank()) HackerTools.myPublicIp() else ipInput
+                            ipOut = if (ip.startsWith("Error")) ip else HackerTools.ipLookup(ip)
+                        }
+                    }) { Text("Lookup") }
+                    OutlinedButton(onClick = {
+                        scope.launch { ipOut = "Apna IP: " + HackerTools.myPublicIp() }
+                    }) { Text("Mera IP") }
+                }
+                Out(ipOut)
+            }
+        }
+        Spacer(Modifier.height(10.dp))
+
+        // DNS
+        Card(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(12.dp)) {
+                Text("🛰 DNS Lookup", style = MaterialTheme.typography.titleSmall)
+                OutlinedTextField(
+                    value = dnsInput, onValueChange = { dnsInput = it },
+                    label = { Text("Website (jaise google.com)") },
+                    modifier = Modifier.fillMaxWidth(), singleLine = true
+                )
+                Button(onClick = {
+                    scope.launch { dnsOut = "Checking…"; dnsOut = HackerTools.dnsLookup(dnsInput) }
+                }) { Text("Lookup") }
+                Out(dnsOut)
+            }
+        }
+        Spacer(Modifier.height(10.dp))
 
         // Port Check
         Card(Modifier.fillMaxWidth()) {
@@ -195,6 +245,24 @@ private fun ScanToolsTab() {
                 Text("🛡 Phone Security Audit", style = MaterialTheme.typography.titleSmall)
                 Button(onClick = { auditOut = HackerTools.securityAudit(context) }) { Text("Audit karo") }
                 Out(auditOut)
+            }
+        }
+        Spacer(Modifier.height(10.dp))
+
+        // Password Leak Check
+        Card(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(12.dp)) {
+                Text("💧 Password Leak Check", style = MaterialTheme.typography.titleSmall)
+                Text("Password leak hua hai ya nahi — poora password bahar nahi jata, sirf uska chhota hissa jata hai.", style = MaterialTheme.typography.bodySmall)
+                OutlinedTextField(
+                    value = leakInput, onValueChange = { leakInput = it },
+                    label = { Text("Password") },
+                    modifier = Modifier.fillMaxWidth(), singleLine = true
+                )
+                Button(onClick = {
+                    scope.launch { leakOut = "Checking…"; leakOut = HackerTools.passwordLeakCheck(leakInput) }
+                }) { Text("Leak check") }
+                Out(leakOut)
             }
         }
         Spacer(Modifier.height(16.dp))
