@@ -276,6 +276,29 @@ object HackerTools {
         }
     }
 
+    // ---------- Email / Gmail Leak Check (XposedOrNot, free API) ----------
+    suspend fun emailBreachCheck(email: String): String = withContext(Dispatchers.IO) {
+        try {
+            val clean = email.trim().lowercase()
+            if (!clean.contains("@") || !clean.contains(".")) return@withContext "Sahi email likho (jaise naam@gmail.com)"
+            val encoded = java.net.URLEncoder.encode(clean, "UTF-8")
+            val resp = httpGet("https://api.xposedornot.com/v1/check-email/$encoded")
+            val j = JSONObject(resp)
+            if (j.has("Error")) return@withContext "✅ Ye email kisi bade data leak me nahi mila."
+            val arr = j.optJSONArray("breaches")?.optJSONArray(0)
+            if (arr == null || arr.length() == 0) return@withContext "✅ Ye email kisi bade data leak me nahi mila."
+            val names = (0 until arr.length()).map { arr.optString(it) }.filter { it.isNotBlank() }
+            buildString {
+                appendLine("🚨 Ye email ${names.size} data leak(s) me mila hai:")
+                names.take(30).forEach { appendLine("• $it") }
+                if (names.size > 30) appendLine("… aur ${names.size - 30} aur")
+                append("Salah: in websites par password badlo, har jagah alag password rakho, 2-step verification ON karo.")
+            }
+        } catch (e: Exception) {
+            "Error: ${e.message} (internet check karo)"
+        }
+    }
+
     // ---------- App Permission Audit ----------
     @SuppressLint("QueryPermissionsNeeded")
     fun appPermissionAudit(context: Context): String {

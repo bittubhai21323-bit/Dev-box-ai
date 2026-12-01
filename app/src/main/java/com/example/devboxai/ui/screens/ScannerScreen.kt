@@ -11,6 +11,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -111,6 +112,11 @@ private fun ScanToolsTab() {
     var dnsOut by rememberSaveable { mutableStateOf("") }
     var leakInput by rememberSaveable { mutableStateOf("") }
     var leakOut by rememberSaveable { mutableStateOf("") }
+    var numInput by rememberSaveable { mutableStateOf("") }
+    var numOut by rememberSaveable { mutableStateOf("") }
+    var emailInput by rememberSaveable { mutableStateOf("") }
+    var emailOut by rememberSaveable { mutableStateOf("") }
+    val uriHandler = LocalUriHandler.current
 
     @Composable
     fun Out(text: String) {
@@ -152,6 +158,47 @@ private fun ScanToolsTab() {
                     }) { Text("Mera IP") }
                 }
                 Out(ipOut)
+            }
+        }
+        Spacer(Modifier.height(10.dp))
+
+        // Number Lookup
+        Card(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(12.dp)) {
+                Text("📱 Number Lookup", style = MaterialTheme.typography.titleSmall)
+                Text("Number kis state/circle ka hai — sirf number se state pata chalta hai, live location nahi.", style = MaterialTheme.typography.bodySmall)
+                OutlinedTextField(
+                    value = numInput, onValueChange = { numInput = it },
+                    label = { Text("Mobile number") },
+                    modifier = Modifier.fillMaxWidth(), singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone)
+                )
+                Button(onClick = { numOut = HackerTools.numberInfo(numInput) }) { Text("Lookup") }
+                Out(numOut)
+            }
+        }
+        Spacer(Modifier.height(10.dp))
+
+        // Gmail / Email Leak Check
+        Card(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(12.dp)) {
+                Text("📧 Gmail Leak Check", style = MaterialTheme.typography.titleSmall)
+                Text("Email kahan-kahan data leak me aaya hai, ye check karo. Apna email check karna sabse surakshit hai.", style = MaterialTheme.typography.bodySmall)
+                OutlinedTextField(
+                    value = emailInput, onValueChange = { emailInput = it },
+                    label = { Text("Email (jaise naam@gmail.com)") },
+                    modifier = Modifier.fillMaxWidth(), singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email)
+                )
+                Button(onClick = {
+                    scope.launch { emailOut = "Checking…"; emailOut = HackerTools.emailBreachCheck(emailInput) }
+                }) { Text("Leak check karo") }
+                Out(emailOut)
+                Spacer(Modifier.height(6.dp))
+                Text("Tumhare Google account se kaun si websites/apps judi hain, ye sirf Google tumhe dikhata hai — neeche wala button wahi page kholega (apne account se login karna padega).", style = MaterialTheme.typography.bodySmall)
+                OutlinedButton(onClick = { uriHandler.openUri("https://myaccount.google.com/permissions") }) {
+                    Text("Mere Google se judi websites dekho")
+                }
             }
         }
         Spacer(Modifier.height(10.dp))
