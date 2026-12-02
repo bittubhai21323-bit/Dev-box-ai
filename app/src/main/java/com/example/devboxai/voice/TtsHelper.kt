@@ -17,7 +17,7 @@ class TtsHelper(context: Context) : TextToSpeech.OnInitListener {
     override fun onInit(status: Int) {
         if (status == TextToSpeech.SUCCESS) {
             tts.language = Locale.US
-            tts.setSpeechRate(0.82f) // slow, clear replies
+            tts.setSpeechRate(0.70f) // slow, clear replies (Boss 2026-12-02: slower, clear words)
             tts.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                 override fun onStart(utteranceId: String?) {
                     MicCoordinator.ttsSpeaking = true
@@ -53,7 +53,7 @@ class TtsHelper(context: Context) : TextToSpeech.OnInitListener {
     }
 
     private fun speakInternal(text: String) {
-        tts.setSpeechRate(0.82f)
+        tts.setSpeechRate(0.70f)
         MicCoordinator.ttsSpeaking = true
         tts.speak(text, TextToSpeech.QUEUE_FLUSH, null, "devbox_${System.nanoTime()}")
     }

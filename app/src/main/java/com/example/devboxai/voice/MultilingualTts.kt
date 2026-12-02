@@ -14,8 +14,8 @@ import java.util.concurrent.ConcurrentLinkedQueue
 class MultilingualTts(context: Context) : TextToSpeech.OnInitListener {
 
     companion object {
-        /** Boss wants answers slow and clear, not fast. */
-        const val SPEECH_RATE = 0.82f
+        /** Boss wants answers slow and clear, not fast (2026-12-02: even slower, clear words). */
+        const val SPEECH_RATE = 0.70f
     }
 
     private val appContext = context.applicationContext
