@@ -67,12 +67,14 @@ class MultilingualTts(context: Context) : TextToSpeech.OnInitListener {
     }
 
     fun speak(text: String, langTag: String) {
-        if (text.isBlank()) return
+        // Boss's rule: read only the message, never the emojis
+        val clean = SpeechText.stripEmojis(text)
+        if (clean.isBlank()) return
         if (!ready) {
-            pending.add(text to langTag)
+            pending.add(clean to langTag)
             return
         }
-        speakInternal(text, langTag)
+        speakInternal(clean, langTag)
     }
 
     private fun speakInternal(text: String, langTag: String) {

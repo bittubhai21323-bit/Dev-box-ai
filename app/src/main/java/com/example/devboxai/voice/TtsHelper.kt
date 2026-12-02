@@ -42,12 +42,14 @@ class TtsHelper(context: Context) : TextToSpeech.OnInitListener {
     }
 
     fun speak(text: String) {
-        if (text.isBlank()) return
+        // Boss's rule: read only the message, never the emojis
+        val clean = SpeechText.stripEmojis(text)
+        if (clean.isBlank()) return
         if (!ready) {
-            pending.add(text)
+            pending.add(clean)
             return
         }
-        speakInternal(text)
+        speakInternal(clean)
     }
 
     private fun speakInternal(text: String) {
