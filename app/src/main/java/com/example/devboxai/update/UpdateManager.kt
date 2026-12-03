@@ -175,7 +175,36 @@ class UpdateManager(private val context: Context) {
         }
     }
 
+    /**
+     * Downloaded APK tabhi install karo jab uska package name aur signing
+     * certificate installed app se match kare — galat/nakli APK yahin ruk jayega.
+     */
+    private fun isTrustedUpdate(apkFile: File): Boolean = try {
+        val pm = context.packageManager
+        val flags = if (Build.VERSION.SDK_INT >= 28)
+            android.content.pm.PackageManager.GET_SIGNING_CERTIFICATES
+        else @Suppress("DEPRECATION") android.content.pm.PackageManager.GET_SIGNATURES
+        val archive = pm.getPackageArchiveInfo(apkFile.absolutePath, flags)
+        val installed = pm.getPackageInfo(context.packageName, flags)
+        if (archive == null || archive.packageName != context.packageName) false
+        else {
+            fun certs(pi: android.content.pm.PackageInfo): Set<String> =
+                if (Build.VERSION.SDK_INT >= 28)
+                    pi.signingInfo?.apkContentsSigners?.map {
+                        java.security.MessageDigest.getInstance("SHA-256")
+                            .digest(it.toByteArray()).joinToString("") { b -> "%02x".format(b) }
+                    }?.toSet() ?: emptySet()
+                else @Suppress("DEPRECATION") pi.signatures?.map {
+                    java.security.MessageDigest.getInstance("SHA-256")
+                        .digest(it.toByteArray()).joinToString("") { b -> "%02x".format(b) }
+                }?.toSet() ?: emptySet()
+            val a = certs(archive); val b = certs(installed)
+            a.isNotEmpty() && a == b
+        }
+    } catch (_: Exception) { false }
+
     fun installApk(apkFile: File): Boolean {
+        if (!isTrustedUpdate(apkFile)) return false
         // Classic installer intent: opens the system install dialog directly.
         // (PackageInstaller sessions need a user-confirmation intent to be
         // launched from the result receiver, which silently stalled before.)

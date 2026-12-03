@@ -37,7 +37,9 @@ object ZipHelper {
             ZipInputStream(BufferedInputStream(input)).use { zip ->
                 var entry: ZipEntry? = zip.nextEntry
                 while (entry != null) {
-                    val parts = entry.name.split('/').filter { it.isNotEmpty() }
+                    // Zip Slip guard: ".." / "." wale path kabhi destDir se bahar na jayein
+                    val parts = entry.name.split('/').filter { it.isNotEmpty() && it != ".." && it != "." }
+                    if (parts.isEmpty()) { zip.closeEntry(); entry = zip.nextEntry; continue }
                     var current = destDir
                     for (i in parts.indices) {
                         val isLast = i == parts.lastIndex

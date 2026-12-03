@@ -78,6 +78,10 @@ class BackupManager(private val context: Context) {
                             restored++
                         } else if (name.startsWith("prefs/")) {
                             val fileName = name.removePrefix("prefs/")
+                            // Zip Slip guard: sirf simple .xml naam, koi "/" ya ".." nahi
+                            if (fileName.contains("/") || fileName.contains("..") || !fileName.endsWith(".xml")) {
+                                zip.closeEntry(); e = zip.nextEntry; continue
+                            }
                             val target = File(context.filesDir.parentFile, "shared_prefs/$fileName")
                             target.parentFile?.mkdirs()
                             target.outputStream().use { zip.copyTo(it) }

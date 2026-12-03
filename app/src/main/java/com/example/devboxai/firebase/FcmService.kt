@@ -10,7 +10,7 @@ import kotlinx.coroutines.launch
 class FcmService : FirebaseMessagingService() {
 
     override fun onNewToken(token: String) {
-        Log.d("FCM", "New token: $token")
+        Log.d("FCM", "New token received")
         if (!FirebaseBootstrap.isRunning()) return
         val app = applicationContext as DevBoxApp
         FirebaseInit.firestore?.collection(FirebaseInit.COLL_DEVICES)

@@ -58,7 +58,7 @@
 
     <application
         android:name=".DevBoxApp"
-        android:allowBackup="true"
+        android:allowBackup="false"
         android:icon="@mipmap/ic_launcher"
         android:label="DevBox AI"
         android:supportsRtl="true"
@@ -76,6 +76,7 @@
 
         <activity
             android:name=".WakeActivity"
+            android:exported="false"
             android:excludeFromRecents="true"
             android:noHistory="true"
             android:theme="@android:style/Theme.Translucent.NoTitleBar" />

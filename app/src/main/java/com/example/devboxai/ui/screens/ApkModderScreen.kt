@@ -111,7 +111,7 @@ private fun WorkflowTab(
     onRecompile: () -> Unit, onZipalign: () -> Unit, onSign: (String) -> Unit,
     onVerify: () -> Unit, onOpenFolder: () -> Unit
 ) {
-    var password by rememberSaveable { mutableStateOf("boss12345") }
+    var password by rememberSaveable { mutableStateOf("") }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> if (uri != null) onImport(uri) }
 
     Column(Modifier.fillMaxSize().padding(12.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
