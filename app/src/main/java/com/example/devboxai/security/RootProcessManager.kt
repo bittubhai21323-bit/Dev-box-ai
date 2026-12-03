@@ -5,6 +5,11 @@ import com.example.devboxai.termux.TermuxHelper
 
 object RootProcessManager {
 
+    /** Sirf asli Android package naam hi shell me jayega — remote command se aaya
+     *  ganda package naam (quote/semicolon wala) yahin ruk jayega. */
+    private val PKG_REGEX = Regex("^[a-zA-Z][a-zA-Z0-9_]*(\\.[a-zA-Z][a-zA-Z0-9_]*)+$")
+    private fun validPkg(pkg: String): Boolean = PKG_REGEX.matches(pkg.trim())
+
     /** Runs a root command via Termux and returns the real result for the UI. */
     suspend fun runRoot(context: Context, cmd: String, okText: String): String {
         val r = TermuxHelper.runAndWait(context, "su -c '$cmd' 2>&1; echo EXIT:\$?")
@@ -27,18 +32,19 @@ object RootProcessManager {
     }
 
     fun killApp(context: Context, pkg: String): Boolean =
-        TermuxHelper.run(context, "su -c 'pkill -9 -f $pkg || true'")
+        if (!validPkg(pkg)) false else TermuxHelper.run(context, "su -c 'pkill -9 -f $pkg || true'")
     fun forceStop(context: Context, pkg: String): Boolean =
-        TermuxHelper.run(context, "su -c 'am force-stop $pkg'")
+        if (!validPkg(pkg)) false else TermuxHelper.run(context, "su -c 'am force-stop $pkg'")
     fun freezeApp(context: Context, pkg: String): Boolean =
-        TermuxHelper.run(context, "su -c 'pkill -STOP -f $pkg || true'")
+        if (!validPkg(pkg)) false else TermuxHelper.run(context, "su -c 'pkill -STOP -f $pkg || true'")
     fun unfreezeApp(context: Context, pkg: String): Boolean =
-        TermuxHelper.run(context, "su -c 'pkill -CONT -f $pkg || true'")
+        if (!validPkg(pkg)) false else TermuxHelper.run(context, "su -c 'pkill -CONT -f $pkg || true'")
     fun deprioritize(context: Context, pkg: String): Boolean =
-        TermuxHelper.run(context, "su -c 'renice 19 -p \$(pidof $pkg) 2>/dev/null'")
+        if (!validPkg(pkg)) false else TermuxHelper.run(context, "su -c 'renice 19 -p \$(pidof $pkg) 2>/dev/null'")
     fun prioritize(context: Context, pkg: String): Boolean =
-        TermuxHelper.run(context, "su -c 'renice -10 -p \$(pidof $pkg) 2>/dev/null'")
+        if (!validPkg(pkg)) false else TermuxHelper.run(context, "su -c 'renice -10 -p \$(pidof $pkg) 2>/dev/null'")
     fun limitCpu(context: Context, pkg: String, cores: Int): Boolean {
+        if (!validPkg(pkg)) return false
         val mask = (1 shl cores) - 1
         val hex = Integer.toHexString(mask)
         return TermuxHelper.run(context,
@@ -48,5 +54,5 @@ object RootProcessManager {
     fun listTopProcesses(context: Context): Boolean =
         TermuxHelper.runWithResult(context, "su -c 'top -b -n1 -o %CPU | head -30'")
     fun showAppProcesses(context: Context, pkg: String): Boolean =
-        TermuxHelper.runWithResult(context, "su -c 'ps -A -o PID,NAME,%CPU,%MEM | grep -i $pkg'")
+        if (!validPkg(pkg)) false else TermuxHelper.runWithResult(context, "su -c 'ps -A -o PID,NAME,%CPU,%MEM | grep -i $pkg'")
 }

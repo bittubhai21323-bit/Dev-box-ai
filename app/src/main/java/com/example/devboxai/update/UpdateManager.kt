@@ -128,6 +128,8 @@ class UpdateManager(private val context: Context) {
 
     suspend fun downloadApk(url: String, onProgress: (Int) -> Unit = {}): File? =
         withContext(Dispatchers.IO) {
+            // Update sirf HTTPS se aayega — http wala URL kabhi download nahi hoga
+            if (!url.startsWith("https://")) return@withContext null
             try {
                 val out = File(context.cacheDir, "updates").apply { mkdirs() }
                     .resolve("devbox_update.apk")

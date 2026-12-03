@@ -65,7 +65,7 @@ class ApkModder(private val context: Context) {
     }
 
     suspend fun sign(password: String, alias: String = "devbox"): Step = withContext(Dispatchers.IO) {
-        val r = TermuxHelper.runAndWait(context, "cd $WORK_DIR && rm -f signed.apk && apksigner sign --ks devbox_keystore.p12 --ks-pass pass:$password --ks-key-alias $alias --out signed.apk aligned.apk 2>&1 && echo __DONE__")
+        val r = TermuxHelper.runAndWait(context, "cd $WORK_DIR && rm -f signed.apk && apksigner sign --ks devbox_keystore.p12 --ks-pass pass:${TermuxHelper.shQuote(password)} --ks-key-alias ${TermuxHelper.shQuote(alias)} --out signed.apk aligned.apk 2>&1 && echo __DONE__")
         if (r == null) return@withContext Step(false, "Termux se jawab nahi aaya (timeout). ${TermuxHelper.lastError ?: ""} — Termux permission aur allow-external-apps check karo")
         val ok = r.stdout.contains("__DONE__") && File(SIGNED_APK).exists()
         Step(ok, "exit=${r.exit}\n${r.stdout.takeLast(1200)}\n${r.stderr.takeLast(800)}${toolHint(r.stdout + r.stderr)}")
@@ -77,9 +77,19 @@ class ApkModder(private val context: Context) {
         Step(r.exit == 0, "exit=${r.exit}\n${r.stdout}\n${r.stderr}${toolHint(r.stdout + r.stderr)}")
     }
 
+    /** Decoded folder ke bahar jaane wala path (../ ya absolute) kabhi allow nahi. */
+    private fun safeRel(relativePath: String): String? {
+        val p = relativePath.trim()
+        if (p.startsWith("/") || p.contains("\\")) return null
+        val parts = p.split('/').filter { it.isNotEmpty() && it != "." }
+        if (parts.any { it == ".." }) return null
+        return parts.joinToString("/")
+    }
+
     suspend fun listDir(relativePath: String = ""): List<FileNode> = withContext(Dispatchers.IO) {
-        val dir = if (relativePath.isBlank()) DECODED_DIR else "$DECODED_DIR/$relativePath"
-        val r = TermuxHelper.runAndWait(context, "find '$dir' -mindepth 1 -maxdepth 1 -printf '%y|%s|%p\\n' 2>/dev/null | sort")
+        val rel = safeRel(relativePath) ?: return@withContext emptyList()
+        val dir = if (rel.isBlank()) DECODED_DIR else "$DECODED_DIR/$rel"
+        val r = TermuxHelper.runAndWait(context, "find ${TermuxHelper.shQuote(dir)} -mindepth 1 -maxdepth 1 -printf '%y|%s|%p\\n' 2>/dev/null | sort")
         if (r == null) return@withContext emptyList()
         r.stdout.lines().filter { it.length > 4 }.mapNotNull { line ->
             val parts = line.split("|", limit = 3)
@@ -94,7 +104,8 @@ class ApkModder(private val context: Context) {
     }
 
     suspend fun readFileText(relativePath: String): String? = withContext(Dispatchers.IO) {
-        val r = TermuxHelper.runAndWait(context, "base64 '$DECODED_DIR/$relativePath' 2>/dev/null")
+        val rel = safeRel(relativePath)?.takeIf { it.isNotBlank() } ?: return@withContext null
+        val r = TermuxHelper.runAndWait(context, "base64 ${TermuxHelper.shQuote("$DECODED_DIR/$rel")} 2>/dev/null")
         if (r == null || r.exit != 0) return@withContext null
         try {
             android.util.Base64.decode(r.stdout.filter { !it.isWhitespace() }, android.util.Base64.DEFAULT).toString(Charsets.UTF_8)
@@ -102,8 +113,9 @@ class ApkModder(private val context: Context) {
     }
 
     suspend fun writeFileText(relativePath: String, content: String): Boolean = withContext(Dispatchers.IO) {
+        val rel = safeRel(relativePath)?.takeIf { it.isNotBlank() } ?: return@withContext false
         val b64 = android.util.Base64.encodeToString(content.toByteArray(Charsets.UTF_8), android.util.Base64.NO_WRAP)
-        val r = TermuxHelper.runAndWait(context, "echo '$b64' | base64 -d > '$DECODED_DIR/$relativePath' && echo OK")
+        val r = TermuxHelper.runAndWait(context, "echo '$b64' | base64 -d > ${TermuxHelper.shQuote("$DECODED_DIR/$rel")} && echo OK")
         r?.stdout?.contains("OK") == true
     }
 

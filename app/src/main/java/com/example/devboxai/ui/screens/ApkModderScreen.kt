@@ -201,7 +201,7 @@ private fun FilesTab(modder: ApkModder, status: String, setStatus: (String) -> U
 @Composable
 private fun SettingsTab(context: android.content.Context, ks: KeystoreManager, status: String, setStatus: (String) -> Unit) {
     val scope = rememberCoroutineScope()
-    var pw by rememberSaveable { mutableStateOf("boss12345") }
+    var pw by rememberSaveable { mutableStateOf("") }
 
     Column(Modifier.fillMaxSize().padding(12.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text("Keystore", style = MaterialTheme.typography.titleSmall)

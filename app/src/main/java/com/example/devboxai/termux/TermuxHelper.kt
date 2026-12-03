@@ -26,6 +26,9 @@ object TermuxHelper {
     var lastError: String? = null
         private set
 
+    /** Shell ke liye single-quote escape: password/path me ' ya $ ho to command tootega nahi. */
+    fun shQuote(s: String): String = "'" + s.replace("'", "'\\''") + "'"
+
     fun hasRunPermission(context: Context): Boolean =
         ContextCompat.checkSelfPermission(context, RUN_PERMISSION) == PackageManager.PERMISSION_GRANTED
 

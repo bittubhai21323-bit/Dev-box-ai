@@ -9,11 +9,22 @@ import com.example.devboxai.backup.BackupManager
 import kotlinx.coroutines.runBlocking
 
 class AutoBackupWorker(context: Context, params: WorkerParameters) : Worker(context, params) {
+
+    private fun randomPassword(): String {
+        val chars = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789"
+        val rnd = java.security.SecureRandom()
+        return (1..24).map { chars[rnd.nextInt(chars.length)] }.joinToString("")
+    }
     override fun doWork(): Result {
         return try {
             val store = SettingsStore(applicationContext)
-            val pwd = store.backupPassword.ifBlank { "devbox-internal" }
-            if (store.backupPassword.isBlank()) store.backupPassword = pwd
+            // Purana hardcoded password ("devbox-internal") public repo me hai — use
+            // kabhi mat rakho. Blank ya wahi purana ho to random password bana ke save karo.
+            var pwd = store.backupPassword
+            if (pwd.isBlank() || pwd == "devbox-internal") {
+                pwd = randomPassword()
+                store.backupPassword = pwd
+            }
             val r = runBlocking { BackupManager(applicationContext).createBackup(pwd) }
             if (r.ok) {
                 // Backup ke saath data server par bhi save karo (best effort)

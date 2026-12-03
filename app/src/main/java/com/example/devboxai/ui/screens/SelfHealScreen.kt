@@ -11,6 +11,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
+import com.example.devboxai.SettingsStore
 import com.example.devboxai.backup.BackupManager
 import com.example.devboxai.crash.BugReporter
 import com.example.devboxai.selfheal.HealthChecker
@@ -26,11 +27,14 @@ fun SelfHealScreen() {
     val hc = remember { HealthChecker(context) }
     val um = remember { UpdateManager(context) }
     val br = remember { BugReporter(context) }
+    val store = remember { SettingsStore(context) }
 
     var status by rememberSaveable { mutableStateOf("") }
     var backups by remember { mutableStateOf<List<File>>(emptyList()) }
     var crashes by remember { mutableStateOf<List<File>>(emptyList()) }
-    var pw by rememberSaveable { mutableStateOf("boss12345") }
+    // Auto-backup wala hi password yahan dikhega — ek hi password har jagah.
+    // (Purane manual backup "boss12345" se bane hain to restore ke time wo type karna hoga.)
+    var pw by rememberSaveable { mutableStateOf(store.backupPassword) }
     var health by remember { mutableStateOf<HealthChecker.Report?>(null) }
     var dlProgress by rememberSaveable { mutableStateOf(0) }
 
@@ -58,7 +62,7 @@ fun SelfHealScreen() {
                 Text("Backup", style = MaterialTheme.typography.titleSmall)
                 OutlinedTextField(value = pw, onValueChange = { pw = it }, label = { Text("Backup password") }, modifier = Modifier.fillMaxWidth())
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(onClick = { scope.launch { status = "Creating…"; status = bm.createBackup(pw).message; refresh() } }) { Text("Create") }
+                    Button(onClick = { scope.launch { status = "Creating…"; if (pw.isNotBlank()) store.backupPassword = pw; status = bm.createBackup(pw).message; refresh() } }) { Text("Create") }
                     OutlinedButton(onClick = { refresh() }) { Text("Refresh") }
                 }
                 backups.forEach { f ->
