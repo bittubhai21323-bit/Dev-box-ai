@@ -97,7 +97,8 @@ fun ChatScreen() {
                 val q = input; input = ""; busy = true
                 scope.launch {
                     val reply = engine.send(conversationId, q)
-                    tts.speak(reply)
+                    // Boss's rule (2026-12-04): DevBox chat ke message khud na padhe.
+                    // Reply sirf screen par dikhega; sunna ho to Volume button dabao.
                     busy = false
                 }
             }) { Icon(Icons.Default.Send, "Send") }
