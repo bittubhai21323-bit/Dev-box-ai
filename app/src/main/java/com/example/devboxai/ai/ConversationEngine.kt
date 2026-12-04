@@ -31,6 +31,8 @@ class ConversationEngine(
             "exactly what is needed and give the closest working alternative — never just refuse. " +
             "4. Before irreversible actions (uninstall, delete data, payments, OTP/password entry), ask Boss once " +
             "to confirm — that is Boss's own safety rule for his phone. A confirmation is not a refusal. " +
+            "5. Boss's chat history is saved. If Boss asks about anything said earlier in this chat " +
+            "(from any point in the saved history), answer from that history directly — never say you forgot. " +
             "You exist only to serve Boss."
     }
 
@@ -86,7 +88,23 @@ class ConversationEngine(
             return result
         }
 
-        val history = chatDao.lastMessages(conversationId, 20).reversed()
+        // Boss rule (2026-12-04): chat history save hai aur usi chat me kahin
+        // se bhi poochne par jawab mile. Isliye: (1) aakhri 20 message,
+        // (2) Boss ke sawal ke shabdon se purani saved chat me search karke
+        // milte-julte purane message bhi context me bhejo.
+        val recent = chatDao.lastMessages(conversationId, 20).reversed()
+        val keywords = userText.lowercase()
+            .split(Regex("[^\\p{L}\\p{N}]+"))
+            .filter { it.length >= 4 }
+            .distinct().take(5)
+        val related = mutableListOf<ChatMessage>()
+        for (kw in keywords) {
+            related += chatDao.searchMessages(conversationId, "%$kw%", 4)
+        }
+        val history = (related.distinctBy { it.id } + recent)
+            .distinctBy { it.id }
+            .sortedBy { it.timestamp }
+            .takeLast(30)
         val key = apiKeyProvider()
 
         val reply = if (key.isNotBlank()) {

@@ -15,6 +15,11 @@ interface ChatDao {
     @Query("SELECT * FROM ChatMessage WHERE conversationId = :cid ORDER BY timestamp DESC LIMIT :limit")
     suspend fun lastMessages(cid: String, limit: Int): List<ChatMessage>
 
+    // Boss rule (2026-12-04): chat save rahe aur purani chat me kahin se bhi
+    // poochne par jawab mile — isliye pure saved chat me keyword search.
+    @Query("SELECT * FROM ChatMessage WHERE conversationId = :cid AND content LIKE :pattern ORDER BY timestamp DESC LIMIT :limit")
+    suspend fun searchMessages(cid: String, pattern: String, limit: Int): List<ChatMessage>
+
     @Insert suspend fun insert(m: ChatMessage): Long
     @Query("DELETE FROM ChatMessage WHERE conversationId = :cid") suspend fun clear(cid: String)
 }

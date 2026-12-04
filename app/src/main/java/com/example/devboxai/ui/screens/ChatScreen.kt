@@ -40,8 +40,15 @@ fun ChatScreen() {
     val scope = rememberCoroutineScope()
     val tts = remember { TtsHelper(context) }
 
-    // Saveable so switching pages doesn't start a blank chat (old messages stay)
-    var conversationId by rememberSaveable { mutableStateOf(engine.newConversationId()) }
+    // Boss rule (2026-12-04): chat history save rahe — app band karke dobara
+    // kholne par bhi wahi purani chat khulti hai (conversationId prefs me save).
+    var conversationId by rememberSaveable {
+        mutableStateOf(
+            store.chatConversationId.ifBlank {
+                engine.newConversationId().also { store.chatConversationId = it }
+            }
+        )
+    }
     var input by rememberSaveable { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     val messages by app.db.chatDao().messages(conversationId).collectAsState(initial = emptyList())

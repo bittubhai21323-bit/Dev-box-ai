@@ -38,6 +38,12 @@ class SettingsStore(context: Context) {
         get() = prefs.getString("backup_password", "") ?: ""
         set(v) { prefs.edit().putString("backup_password", v).apply() }
 
+    // Boss rule (2026-12-04): chat save rahe — app band karke kholne par bhi
+    // wahi purani chat khule, nayi blank chat nahi.
+    var chatConversationId: String
+        get() = prefs.getString("chat_conversation_id", "") ?: ""
+        set(v) { prefs.edit().putString("chat_conversation_id", v).apply() }
+
     // Call auto-answer: default OFF — Boss Settings ya voice command se ON kare
     var autoAnswerCalls: Boolean
         get() = prefs.getBoolean("auto_answer_calls", false)
