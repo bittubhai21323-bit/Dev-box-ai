@@ -78,6 +78,7 @@ private fun Root() {
             Triple("apk",          "APK",     Icons.Default.Android),
             Triple("soedit",       ".so",     Icons.Default.Code),
             Triple("datview",      ".dat",    Icons.Default.Description),
+            Triple("fileedit",     "Editor",  Icons.Default.Edit),
             Triple("selfheal",     "Heal",    Icons.Default.BuildCircle),
             Triple("settings",     "Set",     Icons.Default.Settings)
         )
@@ -269,6 +270,7 @@ private fun Root() {
             composable("apk")          { ApkModderScreen() }
             composable("soedit")       { com.example.devboxai.ui.screens.SoEditorScreen() }
             composable("datview")      { com.example.devboxai.ui.screens.DatViewerScreen() }
+            composable("fileedit")     { com.example.devboxai.ui.screens.FileEditorScreen() }
             composable("selfheal")     { SelfHealScreen() }
             composable("settings")     { SettingsScreen() }
             composable("remote") {
