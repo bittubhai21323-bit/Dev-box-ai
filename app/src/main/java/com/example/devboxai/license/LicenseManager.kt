@@ -229,7 +229,10 @@ object LicenseManager {
                     return Result.Denied("Key ki expiry nikal gayi hai")
                 }
             }
-            val myDevice = deviceId(context)
+            // Privacy (Boss 2026-12-05): server par device ki asli ID nahi,
+            // sirf uska HASH jayega — hash se asli ID/IP wapas nahi ban sakta,
+            // lekin wahi hash aane par pata chalega ye wahi phone hai.
+            val myDevice = com.example.devboxai.firebase.PrivacyHash.deviceHash(deviceId(context))
             // Bug fix: pehle read-then-update alag-alag the — do phone ek
             // saath pehli baar activate karein to dono "blank" dekh kar
             // apna deviceId likh dete the. Ab transaction me bandho.
