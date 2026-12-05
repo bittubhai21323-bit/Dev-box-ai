@@ -119,6 +119,42 @@ private fun Root() {
         return
     }
 
+    // Purani version block (Boss, 2026-12-05): Remote Config me min_version_code
+    // set ho to usse purani app nahi chalegi — naya update karna padega.
+    var updateRequired by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        try {
+            val rcm = com.example.devboxai.firebase.RemoteConfigManager()
+            rcm.init()
+            val minV = rcm.flags.value.minVersionCode
+            val myV = try {
+                context.packageManager.getPackageInfo(context.packageName, 0).longVersionCode
+            } catch (_: Exception) { 0L }
+            if (minV > 0 && myV in 1 until minV) updateRequired = true
+        } catch (_: Exception) {}
+        // Background me server se dobara check — key band ho gayi ho to lock ho jaye.
+        if (licensed) {
+            val r = com.example.devboxai.license.LicenseManager.verifySaved(context)
+            if (r is com.example.devboxai.license.LicenseManager.Result.Denied &&
+                !r.reason.contains("jawab nahi aaya") && !r.reason.contains("connect nahi")
+            ) licensed = false
+        }
+    }
+    if (updateRequired) {
+        DevBoxBackground {
+            Column(
+                modifier = Modifier.fillMaxSize().padding(24.dp),
+                verticalArrangement = Arrangement.Center,
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Text("Naya Update Zaroori Hai", fontSize = 22.sp)
+                Spacer(Modifier.height(12.dp))
+                Text("DevBox ka naya version aa gaya hai. Purani version band kar di gayi hai — naya update install karo.")
+            }
+        }
+        return
+    }
+
     LaunchedEffect(Unit) {
         val perms = mutableListOf(
             Manifest.permission.RECORD_AUDIO,

@@ -20,7 +20,9 @@ class RemoteConfigManager {
         val personality: String = "boss",
         val remoteKillSignal: Boolean = false,
         val greetingText: String = "",
-        val blockedPackagesCsv: String = ""
+        val blockedPackagesCsv: String = "",
+        // Boss (2026-12-05): isse purani version block — naya update zaroori.
+        val minVersionCode: Long = 0
     )
 
     private val _flags = MutableStateFlow(Flags())
@@ -60,7 +62,8 @@ class RemoteConfigManager {
                 personality = config.getString("personality"),
                 remoteKillSignal = config.getBoolean("remote_kill_signal"),
                 greetingText = config.getString("greeting_text"),
-                blockedPackagesCsv = config.getString("blocked_packages_csv")
+                blockedPackagesCsv = config.getString("blocked_packages_csv"),
+                minVersionCode = config.getLong("min_version_code")
             )
             _lastSync.value = System.currentTimeMillis()
         } catch (_: Exception) {}
@@ -72,6 +75,6 @@ class RemoteConfigManager {
         "auto_scan_risky" to true, "scan_interval_hours" to 6L,
         "force_language" to "", "personality" to "boss",
         "remote_kill_signal" to false, "greeting_text" to "",
-        "blocked_packages_csv" to ""
+        "blocked_packages_csv" to "", "min_version_code" to 0L
     )
 }

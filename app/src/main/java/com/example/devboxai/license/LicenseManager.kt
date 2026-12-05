@@ -40,14 +40,16 @@ object LicenseManager {
     private fun deviceId(context: Context): String =
         Settings.Secure.getString(context.contentResolver, Settings.Secure.ANDROID_ID) ?: "unknown"
 
-    /** Bina network ke quick check — Boss login ya offline grace. */
+    /** Bina network ke quick check — Boss login ya offline grace.
+     *  Boss (2026-12-05): key ek baar is device par verify ho jaye to device
+     *  hamesha allow rahe — sirf expiry (jitne din ka license) tak. */
     fun quickLicensed(context: Context): Boolean {
         if (AdminAuth.isSignedIn) return true
         val store = SettingsStore(context)
         if (store.licenseKey.isBlank()) return false
         val now = System.currentTimeMillis()
         if (store.licenseExpiry in 1..now) return false
-        return store.licenseLastCheck > 0 && now - store.licenseLastCheck < OFFLINE_GRACE_MS
+        return store.licenseLastCheck > 0
     }
 
     /** Saved key ko server (Firestore) se verify karo. */
