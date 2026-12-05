@@ -99,6 +99,26 @@ private fun Root() {
         ActivityResultContracts.RequestMultiplePermissions()
     ) {}
 
+    // License gate (Boss, 2026-12-05): bina sahi key ke app nahi khulega.
+    // Boss (Firebase Admin login) hamesha andar; buyer ko key chahiye.
+    var licensed by remember {
+        mutableStateOf(com.example.devboxai.license.LicenseManager.quickLicensed(context))
+    }
+    var licenseChecked by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        if (!licensed) {
+            val r = com.example.devboxai.license.LicenseManager.verifySaved(context)
+            licensed = r is com.example.devboxai.license.LicenseManager.Result.Licensed
+        }
+        licenseChecked = true
+    }
+    if (licenseChecked && !licensed) {
+        DevBoxBackground {
+            com.example.devboxai.ui.screens.LicenseScreen(onLicensed = { licensed = true })
+        }
+        return
+    }
+
     LaunchedEffect(Unit) {
         val perms = mutableListOf(
             Manifest.permission.RECORD_AUDIO,

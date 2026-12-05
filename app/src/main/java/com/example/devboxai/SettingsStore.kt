@@ -48,4 +48,17 @@ class SettingsStore(context: Context) {
     var autoAnswerCalls: Boolean
         get() = prefs.getBoolean("auto_answer_calls", false)
         set(v) { prefs.edit().putBoolean("auto_answer_calls", v).apply() }
+
+    // License system (Boss, 2026-12-05): buyer ki key + last server check + expiry.
+    var licenseKey: String
+        get() = prefs.getString("license_key", "") ?: ""
+        set(v) { prefs.edit().putString("license_key", v).apply() }
+
+    var licenseLastCheck: Long
+        get() = prefs.getLong("license_last_check", 0L)
+        set(v) { prefs.edit().putLong("license_last_check", v).apply() }
+
+    var licenseExpiry: Long
+        get() = prefs.getLong("license_expiry", 0L)
+        set(v) { prefs.edit().putLong("license_expiry", v).apply() }
 }
