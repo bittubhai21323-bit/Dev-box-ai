@@ -121,6 +121,13 @@ class ConversationEngine(
             .distinctBy { it.id }
             .sortedBy { it.timestamp }
             .takeLast(30)
+        // Server cache (Boss 2026-12-05): wahi sawal pehle pucha gaya ho to
+        // Firestore se turant jawab — AI server ki deri nahi lagegi.
+        QaCache.lookup(userText)?.let { cached ->
+            chatDao.insert(ChatMessage(conversationId = conversationId, role = "assistant", content = cached))
+            return cached
+        }
+
         val key = apiKeyProvider()
 
         val reply = if (key.isNotBlank()) {
@@ -128,6 +135,9 @@ class ConversationEngine(
         } else {
             askFreeServer(history)
         }
+
+        // Jawab cache me save karo — dusra client wahi puche to turant mile.
+        QaCache.save(userText, reply)
 
         chatDao.insert(ChatMessage(conversationId = conversationId, role = "assistant", content = reply))
         return reply
