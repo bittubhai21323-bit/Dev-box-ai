@@ -19,18 +19,35 @@ import androidx.compose.ui.platform.LocalContext
  * "sabhi section me background me ye photo full screen pe" — Scanner, APK,
  * sabhi section). The photo ships as a base64 asset (app_bg.b64) because
  * the repo push route is text-only. A dark overlay keeps text readable.
+ *
+ * Bitmap ek hi baar decode hota hai (process-level cache) — pehle har
+ * DevBoxBackground instance (loading, license, drawer, main) aur har
+ * rotation par poora photo dobara decode hota tha.
  */
+private object BgCache {
+    @Volatile var bitmap: androidx.compose.ui.graphics.ImageBitmap? = null
+    @Volatile var tried: Boolean = false
+}
+
 @Composable
 fun DevBoxBackground(content: @Composable () -> Unit) {
     val context = LocalContext.current
     val bitmap = remember {
-        try {
-            val b64 = context.assets.open("app_bg.b64").bufferedReader().readText()
-            val bytes = Base64.decode(b64, Base64.DEFAULT)
-            BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
-        } catch (_: Exception) {
-            null
+        if (!BgCache.tried) {
+            synchronized(BgCache) {
+                if (!BgCache.tried) {
+                    BgCache.tried = true
+                    BgCache.bitmap = try {
+                        val b64 = context.assets.open("app_bg.b64").bufferedReader().use { it.readText() }
+                        val bytes = Base64.decode(b64, Base64.DEFAULT)
+                        BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
+                    } catch (_: Exception) {
+                        null
+                    }
+                }
+            }
         }
+        BgCache.bitmap
     }
     Box(Modifier.fillMaxSize()) {
         if (bitmap != null) {

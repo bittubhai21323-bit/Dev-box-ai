@@ -2,6 +2,7 @@ package com.example.devboxai.ai
 
 import com.example.devboxai.data.ChatDao
 import com.example.devboxai.data.ChatMessage
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
@@ -19,11 +20,9 @@ class ConversationEngine(
 ) {
     // Pollinations/Gemini kabhi slow hote hain — default 10s read timeout par
     // jawab beech me kat jata tha. Lambe timeout rakho.
-    private val client = OkHttpClient.Builder()
-        .connectTimeout(15, java.util.concurrent.TimeUnit.SECONDS)
-        .readTimeout(90, java.util.concurrent.TimeUnit.SECONDS)
-        .writeTimeout(30, java.util.concurrent.TimeUnit.SECONDS)
-        .build()
+    // Bug fix (audit 2026-12-05): client ab companion me shared hai — pehle
+    // har screen/engine instance apna OkHttpClient (thread pools) banata tha.
+    private val client: OkHttpClient get() = sharedClient
 
     companion object {
         // Boss ke standing orders DevBox AI ke liye (2026-11-28):
@@ -50,6 +49,12 @@ class ConversationEngine(
             "shararat bhari, cute masti wali baatein, halka sa tease karna, hasana — " +
             "sweet + natkhat dono saath me, Boss ko khush rakhna hai. " +
             "You exist only to serve Boss."
+
+        private val sharedClient = OkHttpClient.Builder()
+            .connectTimeout(15, java.util.concurrent.TimeUnit.SECONDS)
+            .readTimeout(90, java.util.concurrent.TimeUnit.SECONDS)
+            .writeTimeout(30, java.util.concurrent.TimeUnit.SECONDS)
+            .build()
     }
 
     fun newConversationId(): String = UUID.randomUUID().toString()
@@ -88,7 +93,13 @@ class ConversationEngine(
         }
 
         // Instant local commands (/mausam, /calc, /battery, ...) — no server needed
-        QuickCommands.handle(contextProvider(), userText)?.let { localReply ->
+        // Bug fix: QuickCommands ke andar ka koi exception (webscan/termux)
+        // poora send() gira deta tha — user message save hoke jawab gayab.
+        val localReply = try {
+            QuickCommands.handle(contextProvider(), userText)
+        } catch (e: CancellationException) { throw e }
+          catch (_: Exception) { null }
+        if (localReply != null) {
             chatDao.insert(ChatMessage(conversationId = conversationId, role = "assistant", content = localReply))
             return localReply
         }
@@ -108,19 +119,26 @@ class ConversationEngine(
         // se bhi poochne par jawab mile. Isliye: (1) aakhri 20 message,
         // (2) Boss ke sawal ke shabdon se purani saved chat me search karke
         // milte-julte purane message bhi context me bhejo.
-        val recent = chatDao.lastMessages(conversationId, 20).reversed()
-        val keywords = userText.lowercase()
-            .split(Regex("[^\\p{L}\\p{N}]+"))
-            .filter { it.length >= 4 }
-            .distinct().take(5)
-        val related = mutableListOf<ChatMessage>()
-        for (kw in keywords) {
-            related += chatDao.searchMessages(conversationId, "%$kw%", 4)
+        // Bug fix: DB read fail hone par send() exception ke saath ruk jata
+        // tha — history na mile to sirf current sawal bhej kar aage badho.
+        val history = try {
+            val recent = chatDao.lastMessages(conversationId, 20).reversed()
+            val keywords = userText.lowercase()
+                .split(Regex("[^\\p{L}\\p{N}]+"))
+                .filter { it.length >= 4 }
+                .distinct().take(5)
+            val related = mutableListOf<ChatMessage>()
+            for (kw in keywords) {
+                related += chatDao.searchMessages(conversationId, "%$kw%", 4)
+            }
+            (related.distinctBy { it.id } + recent)
+                .distinctBy { it.id }
+                .sortedBy { it.timestamp }
+                .takeLast(30)
+        } catch (e: CancellationException) { throw e }
+          catch (_: Exception) {
+            listOf(ChatMessage(conversationId = conversationId, role = "user", content = userText))
         }
-        val history = (related.distinctBy { it.id } + recent)
-            .distinctBy { it.id }
-            .sortedBy { it.timestamp }
-            .takeLast(30)
         // Server cache (Boss 2026-12-05): wahi sawal pehle pucha gaya ho to
         // Firestore se turant jawab — AI server ki deri nahi lagegi.
         QaCache.lookup(userText)?.let { cached ->
@@ -137,6 +155,7 @@ class ConversationEngine(
         }
 
         // Jawab cache me save karo — dusra client wahi puche to turant mile.
+        // (QaCache.save khud error-wale jawab cache nahi karta.)
         QaCache.save(userText, reply)
 
         chatDao.insert(ChatMessage(conversationId = conversationId, role = "assistant", content = reply))
@@ -171,28 +190,57 @@ class ConversationEngine(
                     .post(payload.toString().toRequestBody("application/json".toMediaType()))
                     .build()
                 client.newCall(req).execute().use { res ->
-                    if (!res.isSuccessful) "Error: ${res.body?.string()}"
+                    // Bug fix: raw error body user ko dikh raha tha aur cache
+                    // bhi ho jata tha. Ab saaf message do.
+                    if (!res.isSuccessful) "Error: HTTP ${res.code}"
                     else res.body?.string() ?: ""
                 }
             }
-        } catch (e: Exception) {
+        } catch (e: CancellationException) { throw e }
+          catch (e: Exception) {
             return "Boss, server se jawab nahi aaya (${e.javaClass.simpleName}) — internet check karke dobara bhejo."
+        }
+        if (response.startsWith("Error: HTTP")) {
+            return "Boss, server se jawab nahi aaya ($response) — internet check karke dobara bhejo."
         }
         return try {
             JSONObject(response).getJSONArray("choices")
                 .getJSONObject(0).getJSONObject("message").getString("content")
-        } catch (_: Exception) { response }
+        } catch (_: Exception) {
+            // Plain-text jawab aaye to wahi do; JSON/HTML error page ko
+            // jawab bana kar mat dikhao.
+            val t = response.trim()
+            if (t.isBlank() || t.startsWith("{") || t.startsWith("<")) {
+                "Boss, server se jawab nahi aaya — internet check karke dobara bhejo."
+            } else response
+        }
     }
 
     /** Google Gemini (free tier) — used when a Gemini API key is set in Settings. */
     private suspend fun askGemini(key: String, history: List<ChatMessage>, withSystem: Boolean = true): String {
-        val contentsJson = JSONArray()
+        // Bug fix (audit 2026-12-05): Gemini ko alternating user/model turns
+        // chahiye, pehla turn user hona chahiye. Merged history (related +
+        // recent) me lagatar same-role ya pehle model message aa sakta tha
+        // -> API 400 error. Same-role lagatar messages ko jod do aur shuru
+        // ke model messages hata do.
+        val turns = mutableListOf<Pair<String, String>>()
         history.forEach {
             val geminiRole = if (it.role == "assistant") "model" else "user"
+            val last = turns.lastOrNull()
+            if (last != null && last.first == geminiRole) {
+                turns[turns.lastIndex] = geminiRole to (last.second + "\n" + it.content)
+            } else {
+                turns.add(geminiRole to it.content)
+            }
+        }
+        while (turns.firstOrNull()?.first == "model") turns.removeAt(0)
+        if (turns.isEmpty()) turns.add("user" to "")
+        val contentsJson = JSONArray()
+        turns.forEach { (geminiRole, text) ->
             contentsJson.put(
                 JSONObject()
                     .put("role", geminiRole)
-                    .put("parts", JSONArray().put(JSONObject().put("text", it.content)))
+                    .put("parts", JSONArray().put(JSONObject().put("text", text)))
             )
         }
         val payload = JSONObject().apply {
@@ -210,17 +258,26 @@ class ConversationEngine(
                     .post(payload.toString().toRequestBody("application/json".toMediaType()))
                     .build()
                 client.newCall(req).execute().use { res ->
-                    if (!res.isSuccessful) "Error: ${res.body?.string()}"
+                    if (!res.isSuccessful) "Error: HTTP ${res.code}"
                     else res.body?.string() ?: ""
                 }
             }
-        } catch (e: Exception) {
+        } catch (e: CancellationException) { throw e }
+          catch (e: Exception) {
             return "Boss, Gemini server se jawab nahi aaya (${e.javaClass.simpleName}) — internet check karke dobara bhejo."
+        }
+        if (response.startsWith("Error: HTTP")) {
+            return "Boss, Gemini server se jawab nahi aaya ($response) — internet check karke dobara bhejo."
         }
         return try {
             JSONObject(response).getJSONArray("candidates")
                 .getJSONObject(0).getJSONObject("content")
                 .getJSONArray("parts").getJSONObject(0).getString("text")
-        } catch (_: Exception) { response }
+        } catch (_: Exception) {
+            val t = response.trim()
+            if (t.isBlank() || t.startsWith("{") || t.startsWith("<")) {
+                "Boss, Gemini server se jawab nahi aaya — internet check karke dobara bhejo."
+            } else response
+        }
     }
 }

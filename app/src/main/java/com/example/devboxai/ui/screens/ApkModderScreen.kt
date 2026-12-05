@@ -22,6 +22,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import com.example.devboxai.apk.ApkModder
 import com.example.devboxai.apk.KeystoreManager
@@ -90,8 +91,11 @@ fun ApkModderScreen() {
             }, {
                 val apk = File(ApkModder.SIGNED_APK)
                 if (apk.exists()) {
-                    val uri = androidx.core.content.FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", apk)
-                    context.startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri, "application/vnd.android.package-archive").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                    // FileProvider galat ho to tap par crash hota tha — pakdo
+                    try {
+                        val uri = androidx.core.content.FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", apk)
+                        context.startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri, "application/vnd.android.package-archive").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                    } catch (e: Exception) { status = "Install khul nahi paya: ${e.message}" }
                 } else status = "No signed.apk yet"
             })
 
@@ -111,7 +115,8 @@ private fun WorkflowTab(
     onRecompile: () -> Unit, onZipalign: () -> Unit, onSign: (String) -> Unit,
     onVerify: () -> Unit, onOpenFolder: () -> Unit
 ) {
-    var password by rememberSaveable { mutableStateOf("") }
+    // Keystore password bundle me plain nahi — sirf remember
+    var password by remember { mutableStateOf("") }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> if (uri != null) onImport(uri) }
 
     Column(Modifier.fillMaxSize().padding(12.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -129,7 +134,7 @@ private fun WorkflowTab(
         Card(Modifier.fillMaxWidth()) {
             Column(Modifier.padding(12.dp)) {
                 Text("6. Sign", style = MaterialTheme.typography.titleSmall)
-                OutlinedTextField(value = password, onValueChange = { password = it }, label = { Text("Keystore password") }, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(value = password, onValueChange = { password = it }, label = { Text("Keystore password") }, visualTransformation = PasswordVisualTransformation(), singleLine = true, modifier = Modifier.fillMaxWidth())
                 Button(onClick = { onSign(password) }, enabled = !busy, modifier = Modifier.fillMaxWidth()) { Text("Sign") }
             }
         }
@@ -160,15 +165,23 @@ private fun FilesTab(modder: ApkModder, status: String, setStatus: (String) -> U
     var editorText by rememberSaveable { mutableStateOf("") }
     var loading by remember { mutableStateOf(false) }
 
-    fun load(path: String) { scope.launch { loading = true; nodes = modder.listDir(path); currentPath = path; loading = false } }
+    fun load(path: String) {
+        scope.launch {
+            loading = true
+            try { nodes = modder.listDir(path); currentPath = path }
+            catch (e: Exception) { setStatus("✗ Folder padh nahi paya: ${e.message}") }
+            finally { loading = false }
+        }
+    }
     LaunchedEffect(Unit) { load("") }
 
-    if (editorPath != null) {
+    val ep = editorPath
+    if (ep != null) {
         Column(Modifier.fillMaxSize().padding(12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = { editorPath = null }) { Icon(Icons.Default.ArrowBack, null) }
-                Text(editorPath!!, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f), maxLines = 1)
-                TextButton(onClick = { scope.launch { val ok = modder.writeFileText(editorPath!!, editorText); setStatus(if (ok) "✓ Saved" else "✗ Save failed") } }) { Text("Save") }
+                Text(ep, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f), maxLines = 1)
+                TextButton(onClick = { scope.launch { val ok = try { modder.writeFileText(ep, editorText) } catch (_: Exception) { false }; setStatus(if (ok) "✓ Saved" else "✗ Save failed") } }) { Text("Save") }
             }
             OutlinedTextField(value = editorText, onValueChange = { editorText = it }, modifier = Modifier.fillMaxSize(), textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace))
         }
@@ -201,7 +214,8 @@ private fun FilesTab(modder: ApkModder, status: String, setStatus: (String) -> U
 @Composable
 private fun SettingsTab(context: android.content.Context, ks: KeystoreManager, status: String, setStatus: (String) -> Unit) {
     val scope = rememberCoroutineScope()
-    var pw by rememberSaveable { mutableStateOf("") }
+    // Keystore password bundle me plain nahi — sirf remember
+    var pw by remember { mutableStateOf("") }
 
     Column(Modifier.fillMaxSize().padding(12.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text("Keystore", style = MaterialTheme.typography.titleSmall)
@@ -209,9 +223,9 @@ private fun SettingsTab(context: android.content.Context, ks: KeystoreManager, s
             Column(Modifier.padding(12.dp)) {
                 Text("Path: ${ks.keystorePath()}", style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace)
                 Text(if (File(ks.keystorePath()).exists()) "✓ Exists" else "✗ Not created", style = MaterialTheme.typography.bodySmall)
-                OutlinedTextField(value = pw, onValueChange = { pw = it }, label = { Text("Password") }, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(value = pw, onValueChange = { pw = it }, label = { Text("Password") }, visualTransformation = PasswordVisualTransformation(), singleLine = true, modifier = Modifier.fillMaxWidth())
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(onClick = { scope.launch { setStatus(ks.generate(pw).message) } }) { Text("Generate") }
+                    Button(onClick = { scope.launch { setStatus(try { ks.generate(pw).message } catch (e: Exception) { "✗ ${e.message}" }) } }) { Text("Generate") }
                     OutlinedButton(onClick = { ks.delete(); setStatus("Deleted") }) { Text("Delete") }
                 }
             }

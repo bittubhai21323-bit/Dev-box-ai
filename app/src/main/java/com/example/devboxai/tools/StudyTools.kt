@@ -41,6 +41,7 @@ object StudyTools {
     suspend fun textToPdf(context: Context, title: String, text: String): File? = withContext(Dispatchers.IO) {
         try {
             val doc = PdfDocument()
+            try {
             val paint = Paint().apply { textSize = 12f }
             val titlePaint = Paint().apply { textSize = 18f; isFakeBoldText = true }
             val pageWidth = 595; val pageHeight = 842
@@ -88,11 +89,23 @@ object StudyTools {
             val safeTitle = title.ifBlank { "document" }.replace(Regex("[^A-Za-z0-9 _-]"), "").trim().ifBlank { "document" }
             val file = File(dir, "$safeTitle.pdf")
             FileOutputStream(file).use { doc.writeTo(it) }
-            doc.close()
             file
+            } finally { try { doc.close() } catch (_: Exception) { } }
         } catch (e: Exception) {
             null
         }
+    }
+
+    /** Badi photo ko poora memory me laaye bina chhota karke decode karo —
+     *  full-size decode par OOM hota tha. Caller ko recycle karna hai. */
+    private fun decodeSampled(context: Context, uri: Uri, maxDim: Int = 2048): Bitmap? {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+        var sample = 1
+        while (bounds.outWidth / sample > maxDim || bounds.outHeight / sample > maxDim) sample *= 2
+        val opts = BitmapFactory.Options().apply { inSampleSize = sample }
+        return context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, opts) }
     }
 
     // ---------- Images -> PDF ----------
@@ -100,23 +113,34 @@ object StudyTools {
         try {
             if (uris.isEmpty()) return@withContext null
             val doc = PdfDocument()
-            val pageWidth = 595; val pageHeight = 842
-            uris.forEachIndexed { i, uri ->
-                val bmp = context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it) }
-                    ?: return@forEachIndexed
-                val page = doc.startPage(PdfDocument.PageInfo.Builder(pageWidth, pageHeight, i + 1).create())
-                val scale = minOf(pageWidth.toFloat() / bmp.width, pageHeight.toFloat() / bmp.height)
-                val w = bmp.width * scale; val h = bmp.height * scale
-                val left = (pageWidth - w) / 2; val top = (pageHeight - h) / 2
-                val scaled = Bitmap.createScaledBitmap(bmp, w.toInt().coerceAtLeast(1), h.toInt().coerceAtLeast(1), true)
-                page.canvas.drawBitmap(scaled, left, top, null)
-                doc.finishPage(page)
-            }
-            val dir = File(context.getExternalFilesDir(null), "DevBoxDocs").apply { mkdirs() }
-            val file = File(dir, "images_${System.currentTimeMillis() % 100000}.pdf")
-            FileOutputStream(file).use { doc.writeTo(it) }
-            doc.close()
-            file
+            try {
+                val pageWidth = 595; val pageHeight = 842
+                var pageNum = 1
+                for (uri in uris) {
+                    val bmp = decodeSampled(context, uri) ?: continue
+                    try {
+                        val page = doc.startPage(PdfDocument.PageInfo.Builder(pageWidth, pageHeight, pageNum).create())
+                        val scale = minOf(pageWidth.toFloat() / bmp.width, pageHeight.toFloat() / bmp.height)
+                        val w = bmp.width * scale; val h = bmp.height * scale
+                        val left = (pageWidth - w) / 2; val top = (pageHeight - h) / 2
+                        val scaled = Bitmap.createScaledBitmap(bmp, w.toInt().coerceAtLeast(1), h.toInt().coerceAtLeast(1), true)
+                        try {
+                            page.canvas.drawBitmap(scaled, left, top, null)
+                        } finally {
+                            if (scaled !== bmp) scaled.recycle()
+                        }
+                        doc.finishPage(page)
+                        pageNum++
+                    } finally {
+                        bmp.recycle()
+                    }
+                }
+                if (pageNum == 1) return@withContext null
+                val dir = File(context.getExternalFilesDir(null), "DevBoxDocs").apply { mkdirs() }
+                val file = File(dir, "images_${System.currentTimeMillis() % 100000}.pdf")
+                FileOutputStream(file).use { doc.writeTo(it) }
+                file
+            } finally { try { doc.close() } catch (_: Exception) { } }
         } catch (e: Exception) {
             null
         }
@@ -124,15 +148,19 @@ object StudyTools {
 
     // ---------- Image Compressor ----------
     suspend fun compressImage(context: Context, uri: Uri, quality: Int): String = withContext(Dispatchers.IO) {
+        var bmp: Bitmap? = null
         try {
-            val bmp = context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it) }
+            val bitmap = decodeSampled(context, uri, maxDim = 4096)
                 ?: return@withContext "Photo khul nahi payi"
+            bmp = bitmap
             val dir = File(context.getExternalFilesDir(null), "DevBoxDocs").apply { mkdirs() }
             val file = File(dir, "compressed_${System.currentTimeMillis() % 100000}.jpg")
-            FileOutputStream(file).use { bmp.compress(Bitmap.CompressFormat.JPEG, quality.coerceIn(10, 100), it) }
+            FileOutputStream(file).use { bitmap.compress(Bitmap.CompressFormat.JPEG, quality.coerceIn(10, 100), it) }
             "✓ Save ho gaya: ${file.name} (${file.length() / 1024} KB)\nFolder: Android/data/com.example.devboxai/files/DevBoxDocs"
         } catch (e: Exception) {
             "Error: ${e.message}"
+        } finally {
+            try { bmp?.recycle() } catch (_: Exception) { }
         }
     }
 
@@ -145,13 +173,14 @@ object StudyTools {
                 putExtra(Intent.EXTRA_STREAM, uri)
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
-            context.startActivity(Intent.createChooser(intent, "Share karo"))
+            // App context se bhi chale isliye NEW_TASK — warna share chup-chaap fail hota tha
+            context.startActivity(Intent.createChooser(intent, "Share karo").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         } catch (_: Exception) {}
     }
 
     // ---------- Calculators ----------
     fun emi(principal: Double, annualRate: Double, months: Int): String {
-        if (principal <= 0 || months <= 0) return "Amount aur months sahi do"
+        if (principal <= 0 || months <= 0 || annualRate < 0) return "Amount, rate aur months sahi do"
         val r = annualRate / 12 / 100
         val emi = if (r == 0.0) principal / months
                   else principal * r * (1 + r).pow(months) / ((1 + r).pow(months) - 1)
@@ -160,6 +189,7 @@ object StudyTools {
     }
 
     fun gst(amount: Double, rate: Double, inclusive: Boolean): String {
+        if (rate < 0) return "GST rate sahi do (0 ya zyada)"
         return if (inclusive) {
             val base = amount * 100 / (100 + rate)
             "GST ke bina: ₹${"%.2f".format(base)}\nGST (${rate}%): ₹${"%.2f".format(amount - base)}\nTotal: ₹${"%.2f".format(amount)}"
@@ -176,9 +206,11 @@ object StudyTools {
 
     fun age(dob: String): String {
         return try {
-            val fmt = SimpleDateFormat("dd/MM/yyyy", Locale.US)
+            // Lenient parser 32/13/2020 ko bhi maan leta tha — strict rakho
+            val fmt = SimpleDateFormat("dd/MM/yyyy", Locale.US).apply { isLenient = false }
             val birth = Calendar.getInstance().apply { time = fmt.parse(dob.trim())!! }
             val now = Calendar.getInstance()
+            if (birth.after(now)) return "Janm tareekh aaj se aage nahi ho sakti"
             var years = now.get(Calendar.YEAR) - birth.get(Calendar.YEAR)
             var months = now.get(Calendar.MONTH) - birth.get(Calendar.MONTH)
             var days = now.get(Calendar.DAY_OF_MONTH) - birth.get(Calendar.DAY_OF_MONTH)
@@ -192,7 +224,7 @@ object StudyTools {
 
     fun dateDiff(from: String, to: String): String {
         return try {
-            val fmt = SimpleDateFormat("dd/MM/yyyy", Locale.US)
+            val fmt = SimpleDateFormat("dd/MM/yyyy", Locale.US).apply { isLenient = false }
             val d1 = fmt.parse(from.trim())!!.time
             val d2 = fmt.parse(to.trim())!!.time
             val days = kotlin.math.abs(d2 - d1) / (1000 * 60 * 60 * 24)

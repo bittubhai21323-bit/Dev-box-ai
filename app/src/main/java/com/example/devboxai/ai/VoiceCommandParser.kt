@@ -47,7 +47,9 @@ object VoiceCommandParser {
         if (text.isBlank()) return PhoneIntent.Unknown
 
         Regex("""(?:repeat|dohrao)\s+(\d+)\s+(.+)""").find(text)?.let {
-            val n = it.groupValues[1].toIntOrNull() ?: 1
+            // Bug fix: "repeat 999999 ..." par caller utni baar action chala
+            // sakta tha — 1..20 me bandh do.
+            val n = (it.groupValues[1].toIntOrNull() ?: 1).coerceIn(1, 20)
             return PhoneIntent.Repeat(n, parse(it.groupValues[2]))
         }
 
@@ -89,9 +91,13 @@ object VoiceCommandParser {
             if (target.isNotBlank()) return PhoneIntent.Click(target)
         }
 
-        Regex("""(?:type|write|likho|likh)\s+"?(.+?)"?$""").find(text)?.let {
-            return PhoneIntent.TypeText(it.groupValues[1])
-        }
+        // Bug fix: TypeText/OpenUrl ke liye original case rakho — lowercase
+        // text par type karne se "Hello" -> "hello" aur URL ka path badal
+        // jata tha (case-sensitive links toot jaate the).
+        Regex("""(?:type|write|likho|likh)\s+"?(.+?)"?$""", RegexOption.IGNORE_CASE)
+            .find(raw.trim())?.let {
+                return PhoneIntent.TypeText(it.groupValues[1])
+            }
 
         // Hindi call forms: "Ramesh ko call karo", "call karo Ramesh ko"
         Regex("""(.+?)\s+ko\s+(?:call|phone)\s*(?:karo)?$""").find(text)?.let {
@@ -123,9 +129,10 @@ object VoiceCommandParser {
             return PhoneIntent.Search(it.groupValues[1])
         }
 
-        Regex("""(?:open|go to)\s+(https?://\S+)""").find(text)?.let {
-            return PhoneIntent.OpenUrl(it.groupValues[1])
-        }
+        Regex("""(?:open|go to)\s+(https?://\S+)""", RegexOption.IGNORE_CASE)
+            .find(raw.trim())?.let {
+                return PhoneIntent.OpenUrl(it.groupValues[1])
+            }
 
         for (pattern in openPatterns) {
             pattern.find(text)?.let {

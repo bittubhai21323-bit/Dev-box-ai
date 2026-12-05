@@ -6,8 +6,11 @@ import android.provider.Settings
 import com.example.devboxai.SettingsStore
 import com.example.devboxai.firebase.AdminAuth
 import com.example.devboxai.firebase.FirebaseInit
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.tasks.await
+import kotlinx.coroutines.withTimeoutOrNull
 import java.security.MessageDigest
+import java.util.UUID
 
 /**
  * DevBox license system (Boss, 2026-12-05).
@@ -92,12 +95,31 @@ object LicenseManager {
     }
 
     fun sha256(text: String): String {
-        val bytes = MessageDigest.getInstance("SHA-256").digest(text.trim().uppercase().toByteArray())
+        // Bug fix: charset explicit rakho — default charset device/locale par
+        // nirbhar ho sakta hai, hash mismatch se sahi key bhi fail hoti.
+        val bytes = MessageDigest.getInstance("SHA-256")
+            .digest(text.trim().uppercase().toByteArray(Charsets.UTF_8))
         return bytes.joinToString("") { "%02x".format(it) }
     }
 
-    private fun deviceId(context: Context): String =
-        Settings.Secure.getString(context.contentResolver, Settings.Secure.ANDROID_ID) ?: "unknown"
+    private fun deviceId(context: Context): String {
+        // Bug fix (audit 2026-12-05): ANDROID_ID null/khaali aane par pehle
+        // "unknown" bandh jata tha — phir har "unknown" wala phone usi key
+        // ko apna maan leta tha (key sharing bypass). Kuch devices par
+        // mashhoor kharab value 9774d56d682e549c bhi aati hai. Aise me
+        // encrypted prefs me persistent random UUID rakho.
+        val androidId = try {
+            Settings.Secure.getString(context.contentResolver, Settings.Secure.ANDROID_ID)
+        } catch (_: Exception) { null }
+        if (!androidId.isNullOrBlank() && androidId != "9774d56d682e549c") return androidId
+        val store = SettingsStore(context)
+        var uuid = store.licenseDeviceUuid
+        if (uuid.isBlank()) {
+            uuid = "uuid-" + UUID.randomUUID().toString()
+            store.licenseDeviceUuid = uuid
+        }
+        return uuid
+    }
 
     /** Bina network ke quick check — Boss login ya offline grace.
      *  Boss (2026-12-05): key ek baar is device par verify ho jaye to device
@@ -109,9 +131,23 @@ object LicenseManager {
         // bharosa nahi, server verify zaroori.
         if (!store.isEncrypted) return false
         if (store.licenseKey.isBlank()) return false
+        if (store.licenseLastCheck <= 0) return false
         val now = effectiveNow(store)
         if (store.licenseExpiry in 1..now) return false
-        return store.licenseLastCheck > 0
+        // Bug fix (audit 2026-12-05): OFFLINE_GRACE_MS pehle dead code tha.
+        // Expiry wali key Boss rule ke hisaab se expiry tak chalegi, lekin
+        // expiry=0 (server doc me field missing) wali key hamesha ke liye
+        // offline allow ho jati thi — band ki hui key bhi kabhi lock nahi
+        // hoti thi. Ab expiry=0 par 7 din ka offline grace lagega.
+        if (store.licenseExpiry <= 0 && now - store.licenseLastCheck > OFFLINE_GRACE_MS) return false
+        // Bug fix: server se mila asli cert hash offline bhi check karo —
+        // pehle modified APK offline quick-check se aaram se nikal jata tha.
+        val allowedCert = store.licenseCertSha256
+        if (allowedCert.isNotBlank()) {
+            val mine = ownCertSha256(context)?.lowercase()
+            if (mine != null && mine != allowedCert) return false
+        }
+        return true
     }
 
     /** Saved key ko server (Firestore) se verify karo. */
@@ -138,6 +174,14 @@ object LicenseManager {
     }
 
     private suspend fun verify(context: Context, key: String): Result {
+        // Bug fix (audit 2026-12-05): Firestore get().await() par koi timeout
+        // nahi tha — offline/slow network par License screen hamesha ke liye
+        // "Check ho raha hai..." par atki rehti thi. Ab 20s timeout hai.
+        return withTimeoutOrNull(20_000) { verifyOnline(context, key) }
+            ?: Result.Denied("Server se jawab nahi aaya — internet check karke phir try karo")
+    }
+
+    private suspend fun verifyOnline(context: Context, key: String): Result {
         // Firebase kabhi-kabhi app start par init nahi hota (creds baad me
         // save hue hon) — pehle ek baar init try karo, warna sahi key bhi
         // "server se connect nahi ho paya" par atki rehti thi.
@@ -152,12 +196,15 @@ object LicenseManager {
             val cfg = db.collection("devbox_app_config").document("app").get().await()
             val allowed = cfg.getString("certSha256")?.trim()?.lowercase()
             if (!allowed.isNullOrBlank()) {
+                // Offline quick-check ke liye hash yaad rakho.
+                SettingsStore(context).licenseCertSha256 = allowed
                 val mine = ownCertSha256(context)?.lowercase()
                 if (mine != null && mine != allowed) {
                     return Result.Denied("Ye app modified hai — asli DevBox AI website se lo")
                 }
             }
-        } catch (_: Exception) {
+        } catch (e: CancellationException) { throw e }
+          catch (_: Exception) {
             // Config na mile to block nahi — Boss ka app kabhi lock na ho
         }
         return try {
@@ -167,28 +214,57 @@ object LicenseManager {
             val active = snap.getBoolean("active") ?: false
             if (!active) return Result.Denied("Ye key band (inactive) hai")
             val expiry = snap.getLong("expiry") ?: 0L
-            val now = effectiveNow(SettingsStore(context))
-            if (expiry in 1..now) return Result.Denied("Key ki expiry nikal gayi hai")
-            val boundDevice = snap.getString("deviceId") ?: ""
+            val store = SettingsStore(context)
+            var now = effectiveNow(store)
+            if (expiry in 1..now) {
+                // Bug fix: ghadi ek baar aage set ho jaye to maxWallSeen
+                // poison ho jata tha aur sahi key hamesha "expired" dikhti
+                // thi. Server doc wall-clock par abhi valid hai to anchors
+                // wall time par reset karke heal kar do.
+                val wallNow = System.currentTimeMillis()
+                if (expiry > wallNow) {
+                    store.licenseMaxWallSeen = wallNow
+                    now = wallNow
+                } else {
+                    return Result.Denied("Key ki expiry nikal gayi hai")
+                }
+            }
             val myDevice = deviceId(context)
-            if (boundDevice.isBlank()) {
-                // Pehli baar — key ko is phone se bandh do
-                db.collection(COLL_LICENSES).document(docId)
-                    .update("deviceId", myDevice).await()
-            } else if (boundDevice != myDevice) {
+            // Bug fix: pehle read-then-update alag-alag the — do phone ek
+            // saath pehli baar activate karein to dono "blank" dekh kar
+            // apna deviceId likh dete the. Ab transaction me bandho.
+            val docRef = db.collection(COLL_LICENSES).document(docId)
+            val boundOk = db.runTransaction { txn ->
+                val s = txn.get(docRef)
+                val bound = s.getString("deviceId") ?: ""
+                when {
+                    bound.isBlank() -> { txn.update(docRef, "deviceId", myDevice); true }
+                    bound == myDevice -> true
+                    else -> false
+                }
+            }.await()
+            if (!boundOk) {
                 return Result.Denied("Ye key dusre phone par pehle se lagi hai")
             }
-            val store = SettingsStore(context)
             store.licenseLastCheck = now
             store.licenseExpiry = expiry
             // Monotonic anchor: ghadi peeche karne par bhi expiry sahi rahegi.
             store.licenseWallAnchor = now
             store.licenseElapsedAnchor = SystemClock.elapsedRealtime()
             Result.Licensed
-        } catch (e: Exception) {
-            // Network fail — offline grace dekho
-            if (quickLicensed(context)) Result.Licensed
-            else Result.Denied("Server se jawab nahi aaya — internet check karke phir try karo")
+        } catch (e: CancellationException) { throw e }
+          catch (e: Exception) {
+            // Network fail — offline grace dekho.
+            // Bug fix (audit 2026-12-05): grace sirf SAVED key ke liye hai.
+            // Pehle nayi (unverified) key bhi purani key ke grace par
+            // Licensed ho jati thi aur activate() use save kar deta tha —
+            // koi bhi nakli key offline chal jati thi.
+            val savedKey = SettingsStore(context).licenseKey
+            if (savedKey.isNotBlank() && savedKey.equals(key, ignoreCase = true) && quickLicensed(context)) {
+                Result.Licensed
+            } else {
+                Result.Denied("Server se jawab nahi aaya — internet check karke phir try karo")
+            }
         }
     }
 }

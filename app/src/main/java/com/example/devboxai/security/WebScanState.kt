@@ -21,11 +21,14 @@ object WebScanState {
 
     fun startScan() {
         if (scanning || url.isBlank()) return
+        // Scan wala URL abhi pakad lo — scan ke beech user URL badal de
+        // to report dusre URL ki na ban jaye
+        val target = url
         scanning = true
         report = "Scan ho raha hai… Deep scan me 30-60 second lag sakte hai. Page badal kar wapas aa sakte ho — report yahi milegi."
         scope.launch {
             report = try {
-                WebScanner.scan(url)
+                WebScanner.scan(target)
             } catch (e: Exception) {
                 "✗ Scan fail: ${e.message}\nCheck karo: URL sahi hai? Internet chal raha hai?"
             }

@@ -17,16 +17,27 @@ object BossMemory {
         List(arr.length()) { arr.optString(it) }.filter { it.isNotBlank() }
     } catch (_: Exception) { emptyList() }
 
+    // Bug fix (audit 2026-12-05): yaadein bina limit badhti thi aur har AI
+    // request ke system prompt me jaati thi — prompt kabhi bhi bahut bada
+    // ho sakta tha (slow/costly/fail). Ab max 50 yaadein, har ek max 500
+    // chars; add/clear synchronized hain taaki ek saath do send par
+    // read-modify-write race se yaad na khoye.
+    private const val MAX_MEMORIES = 50
+    private const val MAX_MEMORY_CHARS = 500
+
+    @Synchronized
     fun add(context: Context, memory: String): Boolean {
-        val m = memory.trim()
+        val m = memory.trim().take(MAX_MEMORY_CHARS)
         if (m.isBlank()) return false
         val list = all(context).toMutableList()
         if (list.contains(m)) return true
         list.add(m)
+        while (list.size > MAX_MEMORIES) list.removeAt(0)
         save(context, list)
         return true
     }
 
+    @Synchronized
     fun clear(context: Context) {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().remove(KEY).apply()
     }
@@ -40,7 +51,7 @@ object BossMemory {
 
     /** System prompt me jaane wala hissa: Boss ka profile + uski yaadein + examples. */
     fun promptBlock(context: Context?): String {
-        val memories = context?.let { all(it) } ?: emptyList()
+        val memories = (context?.let { all(it) } ?: emptyList()).takeLast(MAX_MEMORIES)
         val memText = if (memories.isEmpty()) "" else
             "\nBoss ne ye baatein yaad rakhne ko kaha hai, inhe hamesha dhyaan me rakho:\n" +
                 memories.joinToString("\n") { "- $it" }

@@ -16,8 +16,6 @@ import com.example.devboxai.firebase.FirebaseBootstrap
 import com.example.devboxai.firebase.FirebaseConfigStore
 import com.example.devboxai.firebase.FirebaseCredentials
 import com.example.devboxai.firebase.FirebaseJsonParser
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -34,6 +32,10 @@ fun FirebaseSetupScreen(onDone: () -> Unit) {
     var bucket by rememberSaveable { mutableStateOf("") }
     var message by rememberSaveable { mutableStateOf("") }
     var isError by rememberSaveable { mutableStateOf(false) }
+    var configured by remember { mutableStateOf(FirebaseConfigStore(context).isConfigured()) }
+    // Lifecycle-bound scope — pehle alag CoroutineScope tha: screen chhodne
+    // ke baad bhi onDone() chal jata tha aur galat page pop ho sakta tha.
+    val scope = rememberCoroutineScope()
 
     fun save(creds: FirebaseCredentials) {
         val store = FirebaseConfigStore(context)
@@ -41,9 +43,10 @@ fun FirebaseSetupScreen(onDone: () -> Unit) {
         val ok = FirebaseBootstrap.init(context)
         if (ok) {
             app.restartFirebase()
+            configured = true
             message = "✓ Firebase connected! Project: ${creds.projectId}"
             isError = false
-            CoroutineScope(Dispatchers.Main).launch { delay(1200); onDone() }
+            scope.launch { delay(1200); onDone() }
         } else {
             message = "✗ Init failed — check values"
             isError = true
@@ -79,18 +82,18 @@ fun FirebaseSetupScreen(onDone: () -> Unit) {
 
         if (message.isNotBlank()) Text(message, color = if (isError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.bodySmall)
 
-        if (FirebaseConfigStore(context).isConfigured()) {
+        if (configured) {
             Spacer(Modifier.height(12.dp))
             // Server par data save (tasks, journal, reminders, routines, blocked apps + backup file)
-            val syncScope = androidx.compose.runtime.rememberCoroutineScope()
-            var syncing by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
-            var syncMsg by androidx.compose.runtime.saveable.rememberSaveable { androidx.compose.runtime.mutableStateOf("") }
-            val lastSync = com.example.devboxai.firebase.CloudSync.lastSyncTime(context)
+            var syncing by remember { mutableStateOf(false) }
+            var syncMsg by rememberSaveable { mutableStateOf("") }
+            val lastSync = remember { com.example.devboxai.firebase.CloudSync.lastSyncTime(context) }
             Button(onClick = {
                 syncing = true; syncMsg = "Server par save ho raha hai…"
-                syncScope.launch {
-                    syncMsg = com.example.devboxai.firebase.CloudSync.syncNow(context)
-                    syncing = false
+                scope.launch {
+                    try { syncMsg = com.example.devboxai.firebase.CloudSync.syncNow(context) }
+                    catch (e: Exception) { syncMsg = "✗ Save fail: ${e.message}" }
+                    finally { syncing = false }
                 }
             }, enabled = !syncing, modifier = Modifier.fillMaxWidth()) { Text(if (syncing) "Save ho raha hai…" else "☁ Server par data save karo") }
             if (lastSync > 0) Text(
@@ -100,7 +103,7 @@ fun FirebaseSetupScreen(onDone: () -> Unit) {
             if (syncMsg.isNotBlank()) Text(syncMsg, style = MaterialTheme.typography.bodySmall)
             Text("Auto-backup ke saath data khud bhi server par save hota rahega.", style = MaterialTheme.typography.bodySmall)
             Spacer(Modifier.height(8.dp))
-            OutlinedButton(onClick = { FirebaseBootstrap.reset(context); message = "Cleared"; isError = false }, modifier = Modifier.fillMaxWidth()) { Text("Clear saved config") }
+            OutlinedButton(onClick = { FirebaseBootstrap.reset(context); configured = false; message = "Cleared"; isError = false }, modifier = Modifier.fillMaxWidth()) { Text("Clear saved config") }
         }
     }
 }

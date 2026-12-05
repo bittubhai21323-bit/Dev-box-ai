@@ -23,7 +23,26 @@ object WebScanner {
         .followRedirects(false)
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(15, TimeUnit.SECONDS)
+        .callTimeout(35, TimeUnit.SECONDS)
         .build()
+
+    /** Body ko bina poora memory me laaye sirf [maxBytes] tak padho —
+     *  badi/hostile body par string() OOM kar sakta hai. */
+    private fun readLimited(body: okhttp3.ResponseBody?, maxBytes: Int): String {
+        if (body == null) return ""
+        return try {
+            body.byteStream().use { input ->
+                val buf = ByteArray(maxBytes)
+                var total = 0
+                while (total < maxBytes) {
+                    val n = input.read(buf, total, maxBytes - total)
+                    if (n == -1) break
+                    total += n
+                }
+                String(buf, 0, total, Charsets.UTF_8)
+            }
+        } catch (_: Exception) { "" }
+    }
 
     private val SECURITY_HEADERS = listOf(
         "Strict-Transport-Security" to "HSTS",
@@ -53,6 +72,8 @@ object WebScanner {
             var contentLength = -1L
             var bodyText = ""
             var setCookies: List<String> = emptyList()
+            var serverHeader = ""
+            var poweredByHeader = ""
 
             while (hops < 6) {
                 val req = Request.Builder().url(current)
@@ -63,9 +84,13 @@ object WebScanner {
                     headers = res.headers.names().associateWith { res.header(it) ?: "" }
                     contentType = res.header("Content-Type") ?: ""
                     contentLength = res.body?.contentLength() ?: -1L
+                    serverHeader = res.header("Server") ?: ""
+                    poweredByHeader = res.header("X-Powered-By") ?: ""
                     if (res.isRedirect) {
                         val loc = res.header("Location")
-                        if (loc.isNullOrBlank()) return@use
+                        // Location khaali ho to yahi final hai — warna loop
+                        // ek hi URL ko baar-baar maangta rahega (infinite).
+                        if (loc.isNullOrBlank()) { hops = 99; return@use }
                         val next = URL(URL(current), loc).toString()
                         sb.append("↪ $finalCode → $next\n")
                         current = next
@@ -73,7 +98,7 @@ object WebScanner {
                         return@use
                     }
                     setCookies = res.headers("Set-Cookie")
-                    bodyText = try { res.body?.string()?.take(200_000) ?: "" } catch (_: Exception) { "" }
+                    bodyText = readLimited(res.body, 200_000)
                     hops = 99 // done
                 }
                 if (hops == 99) break
@@ -83,10 +108,10 @@ object WebScanner {
             sb.append("\nStatus: $finalCode ${statusText(finalCode)}\n")
             sb.append("Final URL: $current\n")
             sb.append("Response time: ${ms}ms\n")
-            headers["Server"]?.let { sb.append("Server: $it\n") }
+            if (serverHeader.isNotBlank()) sb.append("Server: $serverHeader\n")
             if (contentType.isNotBlank()) sb.append("Content-Type: $contentType\n")
             if (contentLength > 0) sb.append("Size: ${contentLength / 1024} KB\n")
-            headers["X-Powered-By"]?.let { sb.append("Powered-By: $it\n") }
+            if (poweredByHeader.isNotBlank()) sb.append("Powered-By: $poweredByHeader\n")
 
             // TLS certificate info
             if (current.startsWith("https://")) {
@@ -140,12 +165,12 @@ object WebScanner {
             val refPol = headers.entries.firstOrNull { it.key.equals("Referrer-Policy", ignoreCase = true) }?.value ?: ""
             if (refPol.equals("unsafe-url", ignoreCase = true)) findings += "Referrer-Policy 'unsafe-url' hai — pura URL dusri sites ko jata hai"
 
-            val server = headers["Server"] ?: ""
+            val server = serverHeader
             if (server.matches(Regex(".*\\d+\\.\\d+.*"))) {
                 findings += "Server ka version dikh raha hai ($server) — hacker ko pata chalta hai kaun sa software chal raha hai"
             }
-            headers["X-Powered-By"]?.let {
-                findings += "X-Powered-By dikh raha hai ($it) — technology ka pata chalta hai"
+            if (poweredByHeader.isNotBlank()) {
+                findings += "X-Powered-By dikh raha hai ($poweredByHeader) — technology ka pata chalta hai"
             }
             for (cookie in setCookies) {
                 val name = cookie.substringBefore("=").trim()
@@ -360,13 +385,13 @@ object WebScanner {
     }
 
     private fun tlsInfo(url: String): String? {
+        var conn: HttpsURLConnection? = null
         return try {
-            val conn = URL(url).openConnection() as HttpsURLConnection
+            conn = URL(url).openConnection() as HttpsURLConnection
             conn.connectTimeout = 10000
             conn.readTimeout = 10000
             conn.connect()
             val cert = conn.serverCertificates.firstOrNull() as? X509Certificate
-            conn.disconnect()
             if (cert == null) return null
             val fmt = SimpleDateFormat("dd MMM yyyy", Locale.ENGLISH)
             val issuer = cert.issuerX500Principal.name
@@ -378,6 +403,8 @@ object WebScanner {
             "🔒 SSL: $issuer\nCertificate valid till: ${fmt.format(cert.notAfter)}\n$sanLine"
         } catch (_: Exception) {
             null
+        } finally {
+            try { conn?.disconnect() } catch (_: Exception) { }
         }
     }
 
@@ -423,7 +450,7 @@ object WebScanner {
                     .url("https://cloudflare-dns.com/dns-query?name=$host&type=A")
                     .header("Accept", "application/dns-json").build()
                 client.newCall(req).execute().use { res ->
-                    val body = res.body?.string() ?: ""
+                    val body = readLimited(res.body, 100_000)
                     if (body.contains("\"AD\":true") || body.contains("\"AD\": true")) sb.append("✓ DNSSEC hai (DNS jawab verified hai)\n")
                     else sb.append("DNSSEC nahi hai\n")
                 }
@@ -434,15 +461,16 @@ object WebScanner {
         if (baseUrl.startsWith("https://")) {
             try {
                 val conn = URL(baseUrl).openConnection() as HttpsURLConnection
-                conn.connectTimeout = 10000; conn.readTimeout = 10000
-                conn.connect()
-                sb.append("TLS: ${conn.cipherSuite}\n")
-                if (conn.cipherSuite.contains("TLSv1.0") || conn.cipherSuite.contains("TLSv1.1")) {
-                    findings += "Purana TLS protocol (${conn.cipherSuite}) — kamzor encryption"
-                }
-                val weakCipher = listOf("RC4", "3DES", "DES", "NULL", "EXPORT", "MD5").firstOrNull { conn.cipherSuite.contains(it, ignoreCase = true) }
-                if (weakCipher != null) findings += "Kamzor cipher ($weakCipher) use ho raha hai — encryption toda ja sakta hai"
-                conn.disconnect()
+                try {
+                    conn.connectTimeout = 10000; conn.readTimeout = 10000
+                    conn.connect()
+                    sb.append("TLS: ${conn.cipherSuite}\n")
+                    if (conn.cipherSuite.contains("TLSv1.0") || conn.cipherSuite.contains("TLSv1.1")) {
+                        findings += "Purana TLS protocol (${conn.cipherSuite}) — kamzor encryption"
+                    }
+                    val weakCipher = listOf("RC4", "3DES", "DES", "NULL", "EXPORT", "MD5").firstOrNull { conn.cipherSuite.contains(it, ignoreCase = true) }
+                    if (weakCipher != null) findings += "Kamzor cipher ($weakCipher) use ho raha hai — encryption toda ja sakta hai"
+                } finally { conn.disconnect() }
             } catch (_: Exception) { }
         }
 
@@ -461,7 +489,12 @@ object WebScanner {
         } catch (_: Exception) { }
 
         // Exposed sensitive paths (status check only)
-        val base = baseUrl.trimEnd('/')
+        // Root checks hamesha origin (scheme://host) se — baseUrl me path
+        // ho (jaise /app) to /.env ki jagah /app/.env check ho jata tha.
+        val base = try {
+            val u = URL(baseUrl)
+            "${u.protocol}://${u.host}" + if (u.port != -1) ":${u.port}" else ""
+        } catch (_: Exception) { baseUrl.trimEnd('/') }
         val sensitive = listOf(
             "/.git/HEAD" to "Git folder khula hai — pura source code mil sakta hai",
             "/.env" to ".env file khuli hai — passwords/keys leak ho sakte hai",
@@ -564,15 +597,17 @@ object WebScanner {
         // Old TLS versions still accepted?
         if (baseUrl.startsWith("https://")) {
             for (proto in listOf("TLSv1.1", "TLSv1")) {
+                var socket: javax.net.ssl.SSLSocket? = null
                 try {
                     val factory = javax.net.ssl.SSLSocketFactory.getDefault() as javax.net.ssl.SSLSocketFactory
-                    val socket = factory.createSocket() as javax.net.ssl.SSLSocket
+                    socket = factory.createSocket() as javax.net.ssl.SSLSocket
                     socket.enabledProtocols = arrayOf(proto)
                     socket.connect(java.net.InetSocketAddress(host, 443), 4000)
                     socket.startHandshake()
-                    socket.close()
                     findings += "Purana $proto ab bhi chalta hai — kamzor encryption, band hona chahiye"
-                } catch (_: Exception) { }
+                } catch (_: Exception) { } finally {
+                    try { socket?.close() } catch (_: Exception) { }
+                }
             }
         }
 
@@ -623,7 +658,7 @@ object WebScanner {
             val req = Request.Builder().url("$base/robots.txt")
                 .header("User-Agent", "DevBoxAI-Scanner/1.0").build()
             client.newCall(req).execute().use { res ->
-                val txt = res.body?.string() ?: ""
+                val txt = readLimited(res.body, 100_000)
                 val dis = txt.lines().filter { it.trim().startsWith("Disallow:", ignoreCase = true) }
                     .map { it.substringAfter(":").trim() }.filter { it.isNotBlank() && it != "/" }
                 if (dis.isNotEmpty()) sb.append("robots.txt me chhupaye raste: ${dis.take(8).joinToString(", ")}\n")
@@ -653,7 +688,7 @@ object WebScanner {
                 java.net.Socket().use { s ->
                     s.connect(java.net.InetSocketAddress(host, port), 1500)
                     s.soTimeout = 1500
-                    val banner = s.getInputStream().bufferedReader().readLine()?.take(60)
+                    val banner = s.getInputStream().bufferedReader().use { it.readLine() }?.take(60)
                     if (!banner.isNullOrBlank()) sb.append("$name banner: $banner\n")
                 }
             } catch (_: Exception) { }
@@ -710,7 +745,7 @@ object WebScanner {
             val req = Request.Builder().url("$base/readme.html")
                 .header("User-Agent", "DevBoxAI-Scanner/1.0").build()
             client.newCall(req).execute().use { res ->
-                val txt = res.body?.string() ?: ""
+                val txt = readLimited(res.body, 100_000)
                 val ver = Regex("""Version (\d+\.\d+(?:\.\d+)?)""").find(txt)?.groupValues?.getOrNull(1)
                 if (ver != null) {
                     sb.append("WordPress version: $ver\n")
@@ -722,7 +757,7 @@ object WebScanner {
             val req = Request.Builder().url("$base/wp-json/wp/v2/users")
                 .header("User-Agent", "DevBoxAI-Scanner/1.0").build()
             client.newCall(req).execute().use { res ->
-                val txt = res.body?.string() ?: ""
+                val txt = readLimited(res.body, 200_000)
                 if (res.code == 200 && txt.contains("\"slug\"")) {
                     val users = Regex(""""slug"\s*:\s*"([^"]+)"""").findAll(txt).map { it.groupValues[1] }.take(5).toList()
                     if (users.isNotEmpty()) {
@@ -738,7 +773,7 @@ object WebScanner {
             val req = Request.Builder().url("$base/devbox-test-404-${System.currentTimeMillis() % 100000}")
                 .header("User-Agent", "DevBoxAI-Scanner/1.0").build()
             client.newCall(req).execute().use { res ->
-                val txt = (res.body?.string() ?: "").lowercase()
+                val txt = readLimited(res.body, 100_000).lowercase()
                 val leaks = listOf("traceback", "stack trace", "php/", "apache/", "nginx/", "fatal error", "sql syntax")
                     .filter { txt.contains(it) }
                 if (leaks.isNotEmpty()) findings += "Error page andar ki jaankari dikha raha hai (${leaks.joinToString(", ")}) — hacker ko rasta milta hai"
@@ -763,7 +798,7 @@ object WebScanner {
                 sb.append("Protocol: ${res.protocol}\n")
                 val enc = res.header("Content-Encoding") ?: ""
                 if (enc.isNotBlank()) sb.append("Compression: $enc\n")
-                val html = (res.body?.string() ?: "").take(200_000)
+                val html = readLimited(res.body, 200_000)
                 val gen = Regex("""<meta[^>]+name\s*=\s*["']generator["'][^>]+content\s*=\s*["']([^"']+)""", RegexOption.IGNORE_CASE)
                     .find(html)?.groupValues?.getOrNull(1)
                 if (!gen.isNullOrBlank()) {
@@ -799,7 +834,7 @@ object WebScanner {
                             val jreq = Request.Builder().url(jsUrl)
                                 .header("User-Agent", "DevBoxAI-Scanner/1.0").build()
                             client.newCall(jreq).execute().use { jres ->
-                                val js = (jres.body?.string() ?: "").take(300_000)
+                                val js = readLimited(jres.body, 300_000)
                                 val jeps = Regex("""["'](/(?:api|v1|v2|graphql|rest)/[a-zA-Z0-9/_-]{1,60})["']""").findAll(js)
                                     .map { it.groupValues[1] }.distinct().take(10).toList()
                                 if (jeps.isNotEmpty()) sb.append("JS file me mile API raste: ${jeps.joinToString(", ")}\n")
@@ -827,7 +862,7 @@ object WebScanner {
             val req = Request.Builder().url("https://archive.org/wayback/available?url=$host")
                 .header("User-Agent", "DevBoxAI-Scanner/1.0").build()
             client.newCall(req).execute().use { res ->
-                val body = res.body?.string() ?: ""
+                val body = readLimited(res.body, 100_000)
                 if (body.contains("\"available\": true") || body.contains("\"available\":true")) {
                     sb.append("🕰 Wayback Machine par is website ka purana snapshot hai\n")
                 }
@@ -840,7 +875,7 @@ object WebScanner {
             val req = Request.Builder().url("https://crt.sh/?q=%25.$root&output=json")
                 .header("User-Agent", "DevBoxAI-Scanner/1.0").build()
             client.newCall(req).execute().use { res ->
-                val body = res.body?.string() ?: ""
+                val body = readLimited(res.body, 2_000_000)
                 if (res.isSuccessful && body.startsWith("[")) {
                     val arr = org.json.JSONArray(body)
                     val subs = sortedSetOf<String>()
@@ -878,7 +913,8 @@ object WebScanner {
             .header("Accept", "application/dns-json")
             .build()
         return client.newCall(req).execute().use { res ->
-            val body = res.body?.string() ?: return emptyList()
+            val body = readLimited(res.body, 200_000)
+            if (body.isEmpty()) return emptyList()
             val answers = org.json.JSONObject(body).optJSONArray("Answer") ?: return emptyList()
             (0 until answers.length()).mapNotNull { i ->
                 answers.optJSONObject(i)?.optString("data")?.trim('"')
@@ -888,13 +924,13 @@ object WebScanner {
 
     private fun certFindings(url: String): List<String> {
         if (!url.startsWith("https://")) return emptyList()
+        var conn: HttpsURLConnection? = null
         return try {
-            val conn = URL(url).openConnection() as HttpsURLConnection
+            conn = URL(url).openConnection() as HttpsURLConnection
             conn.connectTimeout = 10000
             conn.readTimeout = 10000
             conn.connect()
             val cert = conn.serverCertificates.firstOrNull() as? X509Certificate
-            conn.disconnect()
             if (cert == null) return emptyList()
             val out = mutableListOf<String>()
             val daysLeft = (cert.notAfter.time - System.currentTimeMillis()) / 86_400_000
@@ -915,6 +951,8 @@ object WebScanner {
             out
         } catch (_: Exception) {
             emptyList()
+        } finally {
+            try { conn?.disconnect() } catch (_: Exception) { }
         }
     }
 }

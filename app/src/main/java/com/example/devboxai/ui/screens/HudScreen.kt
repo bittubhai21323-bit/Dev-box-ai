@@ -60,6 +60,12 @@ private val HudGreen = Color(0xFF39FF88)
 private val HudCyan = Color(0xFF00E5FF)
 private val PatchBg = Color(0xF202140C)
 
+// Hacker photo ek hi baar decode ho — pehle har rotation par dobara decode hota tha
+private object HudBgCache {
+    @Volatile var bitmap: android.graphics.Bitmap? = null
+    @Volatile var tried: Boolean = false
+}
+
 /**
  * Hacker HUD home screen (no photo): all panels/text stay at the same spots
  * as the reference poster, drawn directly on a black background with a
@@ -74,11 +80,19 @@ fun HudScreen(
     val scope = rememberCoroutineScope()
 
     val hackerBitmap = remember {
-        try {
-            val b64 = context.assets.open("hud_bg.b64").bufferedReader().readText()
-            val bytes = Base64.decode(b64, Base64.DEFAULT)
-            BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
-        } catch (_: Exception) { null }
+        if (!HudBgCache.tried) {
+            synchronized(HudBgCache) {
+                if (!HudBgCache.tried) {
+                    HudBgCache.tried = true
+                    HudBgCache.bitmap = try {
+                        val b64 = context.assets.open("hud_bg.b64").bufferedReader().use { it.readText() }
+                        val bytes = Base64.decode(b64, Base64.DEFAULT)
+                        BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                    } catch (_: Exception) { null }
+                }
+            }
+        }
+        HudBgCache.bitmap
     }
 
     var clock by rememberSaveable { mutableStateOf("") }
@@ -158,14 +172,17 @@ fun HudScreen(
             val status = batt?.getIntExtra(BatteryManager.EXTRA_STATUS, -1) ?: -1
             charging = status == BatteryManager.BATTERY_STATUS_CHARGING || status == BatteryManager.BATTERY_STATUS_FULL
             tick++
+            // Heartbeat file IO main thread par har second ho raha tha — IO par karo
             try {
-                val hb = File(context.filesDir, "hud_heartbeat.log")
-                val rt = Runtime.getRuntime()
-                val freeMb = (rt.maxMemory() - (rt.totalMemory() - rt.freeMemory())) / (1024 * 1024)
-                hb.appendText("$clock tick=$tick cpu=${(cpuLoad * 100).toInt()}% heapFree=${freeMb}MB\n")
-                if (hb.length() > 20_000) {
-                    val tail = hb.readLines().takeLast(60).joinToString("\n")
-                    hb.writeText(tail + "\n")
+                withContext(Dispatchers.IO) {
+                    val hb = File(context.filesDir, "hud_heartbeat.log")
+                    val rt = Runtime.getRuntime()
+                    val freeMb = (rt.maxMemory() - (rt.totalMemory() - rt.freeMemory())) / (1024 * 1024)
+                    hb.appendText("$clock tick=$tick cpu=${(cpuLoad * 100).toInt()}% heapFree=${freeMb}MB\n")
+                    if (hb.length() > 20_000) {
+                        val tail = hb.readLines().takeLast(60).joinToString("\n")
+                        hb.writeText(tail + "\n")
+                    }
                 }
             } catch (_: Throwable) {}
             if (tick % 3 == 0) {
@@ -340,12 +357,18 @@ fun HudScreen(
                             } else {
                                 updateProgress = 0
                                 scope.launch {
-                                    val file = updater.downloadApk(updateUrl) { p -> updateProgress = p }
-                                    if (file != null) {
-                                        if (updater.installApk(file)) updater.markInstalled(updateStamp)
-                                        updateProgress = -1
-                                    } else {
-                                        updateProgress = -2 // download fail — neeche message dikhega
+                                    try {
+                                        val file = updater.downloadApk(updateUrl) { p -> updateProgress = p }
+                                        if (file != null) {
+                                            if (updater.installApk(file)) updater.markInstalled(updateStamp)
+                                            updateProgress = -1
+                                        } else {
+                                            updateProgress = -2 // download fail — neeche message dikhega
+                                        }
+                                    } finally {
+                                        // Screen chhodne par download cancel ho to
+                                        // progress bar hamesha ke liye atki na rahe
+                                        if (updateProgress in 0..100) updateProgress = -2
                                     }
                                 }
                             }

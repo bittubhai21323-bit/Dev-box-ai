@@ -11,6 +11,7 @@ import com.example.devboxai.security.ProcessGuardian
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 
 class DevAccessibilityService : AccessibilityService() {
@@ -57,15 +58,46 @@ class DevAccessibilityService : AccessibilityService() {
     }
 
     override fun onInterrupt() {}
-    override fun onDestroy() { instance = null; super.onDestroy() }
+
+    override fun onUnbind(intent: Intent?): Boolean {
+        if (instance === this) instance = null
+        return super.onUnbind(intent)
+    }
+
+    override fun onDestroy() {
+        // Scope kabhi cancel nahi hota tha — mare hue service ke coroutines
+        // baad me global action/notification chalane ki koshish karte the.
+        scope.cancel()
+        if (instance === this) instance = null
+        guardian = null
+        super.onDestroy()
+    }
 
     fun root(): AccessibilityNodeInfo? = rootInActiveWindow
-    fun currentPackage(): String? = rootInActiveWindow?.packageName?.toString()
-    fun findText(text: String): AccessibilityNodeInfo? =
-        rootInActiveWindow?.findAccessibilityNodeInfosByText(text)?.firstOrNull()
+    fun currentPackage(): String? {
+        val root = rootInActiveWindow ?: return null
+        return try {
+            root.packageName?.toString()
+        } finally {
+            try { root.recycle() } catch (_: Exception) {}
+        }
+    }
 
-    fun findViewId(id: String): AccessibilityNodeInfo? =
-        rootInActiveWindow?.findAccessibilityNodeInfosByViewId(id)?.firstOrNull()
+    // Milne wale baaki nodes recycle karo (API <33 par node pool leak hota
+    // tha); pehla node caller ki zimmedari hai.
+    fun findText(text: String): AccessibilityNodeInfo? {
+        val list = rootInActiveWindow?.findAccessibilityNodeInfosByText(text) ?: return null
+        val first = list.firstOrNull()
+        list.drop(1).forEach { try { it.recycle() } catch (_: Exception) {} }
+        return first
+    }
+
+    fun findViewId(id: String): AccessibilityNodeInfo? {
+        val list = rootInActiveWindow?.findAccessibilityNodeInfosByViewId(id) ?: return null
+        val first = list.firstOrNull()
+        list.drop(1).forEach { try { it.recycle() } catch (_: Exception) {} }
+        return first
+    }
 
     fun clickNode(node: AccessibilityNodeInfo?): Boolean {
         var n = node ?: return false
@@ -77,12 +109,20 @@ class DevAccessibilityService : AccessibilityService() {
 
     fun setTextOnFocused(text: String): Boolean {
         val root = rootInActiveWindow ?: return false
-        val focused = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) ?: return false
-        if (!focused.isEditable) return false
-        val args = Bundle().apply {
-            putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
+        try {
+            val focused = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) ?: return false
+            try {
+                if (!focused.isEditable) return false
+                val args = Bundle().apply {
+                    putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
+                }
+                return focused.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+            } finally {
+                try { focused.recycle() } catch (_: Exception) {}
+            }
+        } finally {
+            try { root.recycle() } catch (_: Exception) {}
         }
-        return focused.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
     }
 
     fun tap(x: Float, y: Float): Boolean {
@@ -117,15 +157,30 @@ class DevAccessibilityService : AccessibilityService() {
     fun readScreenText(): String {
         val root = rootInActiveWindow ?: return ""
         val sb = StringBuilder()
-        walk(root, sb)
+        try {
+            walk(root, sb)
+        } finally {
+            try { root.recycle() } catch (_: Exception) {}
+        }
         return sb.toString().trim()
     }
 
     private fun walk(node: AccessibilityNodeInfo?, sb: StringBuilder) {
         if (node == null) return
+        // Badi screen (WebView/list) par bina seema ke string banti thi —
+        // caller sirf pehle 800 chars use karta hai, 4000 par ruk jao.
+        if (sb.length > 4000) return
         node.text?.toString()?.takeIf { it.isNotBlank() }?.let { sb.append(it).append("\n") }
         node.contentDescription?.toString()?.takeIf { it.isNotBlank() }?.let { sb.append(it).append("\n") }
-        for (i in 0 until node.childCount) walk(node.getChild(i), sb)
+        for (i in 0 until node.childCount) {
+            val child = node.getChild(i) ?: continue
+            try {
+                walk(child, sb)
+            } finally {
+                try { child.recycle() } catch (_: Exception) {}
+            }
+            if (sb.length > 4000) return
+        }
     }
 
     companion object {

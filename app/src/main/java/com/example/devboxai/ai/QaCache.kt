@@ -2,7 +2,9 @@ package com.example.devboxai.ai
 
 import com.example.devboxai.firebase.FirebaseBootstrap
 import com.google.firebase.firestore.FirebaseFirestore
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.tasks.await
+import kotlinx.coroutines.withTimeoutOrNull
 import java.security.MessageDigest
 
 /**
@@ -17,6 +19,17 @@ import java.security.MessageDigest
 object QaCache {
 
     private const val COLLECTION = "devbox_qa_cache"
+    // Bug fix (audit 2026-12-05): cache hamesha ke liye tha — purana/galat
+    // jawab kabhi refresh nahi hota tha. 30 din se purana jawab ignore karo.
+    private const val MAX_AGE_MS = 30L * 24 * 60 * 60 * 1000
+
+    // Bug fix: personal sawal (mera/meri/my...) ka jawab dusre clients ko
+    // serve ho sakta tha — aise sawal cache me na rakho, na wahan se do.
+    private fun isPersonal(q: String): Boolean {
+        val padded = " $q "
+        return listOf(" mera ", " meri ", " mere ", " mujhe ", " my ", " mine ", " i am ", " main ")
+            .any { padded.contains(it) }
+    }
 
     private fun normalize(q: String): String =
         q.trim().lowercase().replace(Regex("\\s+"), " ")
@@ -36,11 +49,20 @@ object QaCache {
     suspend fun lookup(question: String): String? {
         val q = normalize(question)
         if (q.length < 8) return null // bahut chhote sawal cache nahi karte
+        if (isPersonal(q)) return null
         return try {
-            val snap = db()?.collection(COLLECTION)?.document(docId(q))?.get()?.await()
+            // Bug fix: bina timeout ke Firestore get offline par chat ko
+            // bahut der rok sakta tha — cache slow ho to AI se poochho.
+            val snap = withTimeoutOrNull(4_000) {
+                db()?.collection(COLLECTION)?.document(docId(q))?.get()?.await()
+            }
             val ans = snap?.getString("answer")
-            if (ans.isNullOrBlank()) null else ans
-        } catch (_: Exception) {
+            val updatedAt = snap?.getLong("updatedAt") ?: 0L
+            if (ans.isNullOrBlank()) null
+            else if (updatedAt > 0 && System.currentTimeMillis() - updatedAt > MAX_AGE_MS) null
+            else ans
+        } catch (e: CancellationException) { throw e }
+          catch (_: Exception) {
             null
         }
     }
@@ -49,15 +71,22 @@ object QaCache {
     suspend fun save(question: String, answer: String) {
         val q = normalize(question)
         if (q.length < 8 || answer.isBlank()) return
+        if (isPersonal(q)) return
+        // Bug fix: server error wale jawab ("Error: ..." / "jawab nahi aaya")
+        // cache ho jate the aur phir hamesha wahi error sabko milta tha.
+        if (answer.startsWith("Error:") || answer.contains("jawab nahi aaya")) return
         try {
-            db()?.collection(COLLECTION)?.document(docId(q))?.set(
-                mapOf(
-                    "question" to q,
-                    "answer" to answer,
-                    "updatedAt" to System.currentTimeMillis()
-                )
-            )?.await()
-        } catch (_: Exception) {
+            withTimeoutOrNull(4_000) {
+                db()?.collection(COLLECTION)?.document(docId(q))?.set(
+                    mapOf(
+                        "question" to q,
+                        "answer" to answer,
+                        "updatedAt" to System.currentTimeMillis()
+                    )
+                )?.await()
+            }
+        } catch (e: CancellationException) { throw e }
+          catch (_: Exception) {
             // Cache save fail ho to koi baat nahi — jawab user ko mil chuka hai
         }
     }

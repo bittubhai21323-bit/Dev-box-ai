@@ -11,14 +11,23 @@ object FirebaseBootstrap {
     private const val APP_NAME = "devbox_main"
 
     @Volatile private var initialized = false
+    private val lock = Any()
 
     fun isRunning(): Boolean = initialized
 
-    fun init(context: Context): Boolean {
+    fun init(context: Context): Boolean = synchronized(lock) {
         val creds = FirebaseConfigStore(context).load()
         if (creds == null || !creds.isValid()) {
             Log.d(TAG, "No credentials saved — Firebase disabled")
             initialized = false; return false
+        }
+        // Bug fix (audit 2026-12-05): wahi project pehle se initialized ho to
+        // apps delete karke dobara banana bekaar hai — listeners/FCM beech me
+        // toot jaate the, aur concurrent init() calls (App start + license
+        // verify + restart) ek dusre ke apps delete kar dete the.
+        val existing = app()
+        if (initialized && existing != null && existing.options.projectId == creds.projectId) {
+            return true
         }
         return try {
             // FCM (push) sirf DEFAULT FirebaseApp ke saath kaam karta hai —
@@ -31,7 +40,9 @@ object FirebaseBootstrap {
                 .setApplicationId(creds.applicationId)
                 .setApiKey(creds.apiKey)
                 .setGcmSenderId(creds.gcmSenderId)
-                .setStorageBucket(creds.storageBucket)
+                // Bug fix: khaali bucket par Builder exception deta tha aur
+                // poora init fail ho jata tha — bucket optional rakho.
+                .apply { if (creds.storageBucket.isNotBlank()) setStorageBucket(creds.storageBucket) }
                 .apply { if (creds.databaseUrl.isNotBlank()) setDatabaseUrl(creds.databaseUrl) }
                 .build()
             FirebaseApp.initializeApp(context, options)
@@ -47,16 +58,16 @@ object FirebaseBootstrap {
     fun app(): FirebaseApp? {
         return try {
             FirebaseApp.getInstance()
-        } catch (_: IllegalStateException) {
+        } catch (_: Exception) {
             try {
                 FirebaseApp.getInstance(APP_NAME)
-            } catch (_: IllegalStateException) {
+            } catch (_: Exception) {
                 null
             }
         }
     }
 
-    fun reset(context: Context) {
+    fun reset(context: Context) = synchronized(lock) {
         try {
             FirebaseApp.getApps(context).forEach {
                 try { it.delete() } catch (_: Exception) {}

@@ -2,6 +2,7 @@ package com.example.devboxai.firebase
 
 import com.google.firebase.remoteconfig.FirebaseRemoteConfig
 import com.google.firebase.remoteconfig.remoteConfigSettings
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.tasks.await
@@ -31,8 +32,12 @@ class RemoteConfigManager {
     val lastSync: StateFlow<Long> = _lastSync
 
     private fun rc(): FirebaseRemoteConfig? {
-        val app = FirebaseBootstrap.app() ?: return null
-        return FirebaseRemoteConfig.getInstance(app)
+        // Bug fix: app delete/re-init ke beech getInstance exception de sakta
+        // hai — rc() try ke bahar tha, isliye init() caller tak crash jata tha.
+        return try {
+            val app = FirebaseBootstrap.app() ?: return null
+            FirebaseRemoteConfig.getInstance(app)
+        } catch (_: Exception) { null }
     }
 
     suspend fun init() {
@@ -41,10 +46,14 @@ class RemoteConfigManager {
             val settings = remoteConfigSettings {
                 minimumFetchIntervalInSeconds = TimeUnit.MINUTES.toSeconds(1)
             }
-            config.setConfigSettingsAsync(settings)
-            config.setDefaultsAsync(defaults())
+            // Bug fix: defaults/settings await kiye bina refresh() chal raha
+            // tha — pehli baar fetch fail/throttle ho to getBoolean() default
+            // (true) ki jagah false deta tha (voice band lagta tha).
+            config.setConfigSettingsAsync(settings).await()
+            config.setDefaultsAsync(defaults()).await()
             refresh()
-        } catch (_: Exception) {}
+        } catch (e: CancellationException) { throw e }
+          catch (_: Exception) {}
     }
 
     suspend fun refresh() {
@@ -66,7 +75,8 @@ class RemoteConfigManager {
                 minVersionCode = config.getLong("min_version_code")
             )
             _lastSync.value = System.currentTimeMillis()
-        } catch (_: Exception) {}
+        } catch (e: CancellationException) { throw e }
+          catch (_: Exception) {}
     }
 
     private fun defaults() = mapOf<String, Any>(

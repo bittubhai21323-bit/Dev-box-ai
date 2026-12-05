@@ -9,13 +9,20 @@ import android.os.Build
 import android.provider.Settings
 import android.util.Log
 import androidx.core.content.FileProvider
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
+import java.util.concurrent.TimeUnit
 
-class UpdateManager(private val context: Context) {
+class UpdateManager(ctx: Context) {
+
+    // Bug fix (audit 2026-12-05): Activity context store hone se leak hota
+    // tha (screens remember{} me UpdateManager rakhte hain) — hamesha
+    // applicationContext rakho.
+    private val context: Context = ctx.applicationContext
 
     data class UpdateInfo(
         val available: Boolean,
@@ -30,6 +37,14 @@ class UpdateManager(private val context: Context) {
         private const val RELEASE_API =
             "https://api.github.com/repos/bittubhai21323-bit/Dev-box-ai/releases/tags/devbox-v11-debug"
         private const val PREF_STAMP = "installed_asset_stamp"
+
+        // Bug fix: pehle har check/download par naya OkHttpClient banta tha
+        // (pools/threads leak). Ab ek shared client, explicit timeouts ke saath.
+        private val sharedClient = OkHttpClient.Builder()
+            .connectTimeout(15, TimeUnit.SECONDS)
+            .readTimeout(30, TimeUnit.SECONDS)
+            .writeTimeout(15, TimeUnit.SECONDS)
+            .build()
     }
 
     /**
@@ -60,7 +75,7 @@ class UpdateManager(private val context: Context) {
         try {
             val req = Request.Builder().url(RELEASE_API)
                 .header("Accept", "application/vnd.github+json").build()
-            OkHttpClient().newCall(req).execute().use { res ->
+            sharedClient.newCall(req).execute().use { res ->
                 if (!res.isSuccessful) return@withContext UpdateInfo(false)
                 val body = res.body?.string() ?: return@withContext UpdateInfo(false)
                 val json = org.json.JSONObject(body)
@@ -88,7 +103,8 @@ class UpdateManager(private val context: Context) {
                     changelog = "Stamp: $stamp"
                 )
             }
-        } catch (e: Exception) {
+        } catch (e: CancellationException) { throw e }
+          catch (e: Exception) {
             Log.w("UpdateManager", "GitHub check failed", e)
             UpdateInfo(false)
         }
@@ -130,20 +146,24 @@ class UpdateManager(private val context: Context) {
         withContext(Dispatchers.IO) {
             // Update sirf HTTPS se aayega — http wala URL kabhi download nahi hoga
             if (!url.startsWith("https://")) return@withContext null
+            // Bug fix (audit 2026-12-05): pehle purani achhi APK pehle delete
+            // hoti thi, phir download fail ho to kuch nahi bachta tha; aur
+            // cancel/fail par aadhi file wahi padhi rehti thi. Ab .tmp me
+            // download karo, pura hone par hi final naam do.
+            val dir = File(context.cacheDir, "updates").apply { mkdirs() }
+            val out = dir.resolve("devbox_update.apk")
+            val tmp = dir.resolve("devbox_update.apk.tmp")
             try {
-                val out = File(context.cacheDir, "updates").apply { mkdirs() }
-                    .resolve("devbox_update.apk")
-                if (out.exists()) out.delete()
+                if (tmp.exists()) tmp.delete()
 
                 val req = Request.Builder().url(url).build()
-                OkHttpClient().newCall(req).execute().use { res ->
+                sharedClient.newCall(req).execute().use { res ->
                     if (!res.isSuccessful) return@withContext null
                     val body = res.body ?: return@withContext null
                     val total = body.contentLength()
                     var read = 0L
-                    var complete = true
                     body.byteStream().use { ins ->
-                        out.outputStream().use { os ->
+                        tmp.outputStream().use { os ->
                             val buf = ByteArray(8192)
                             while (true) {
                                 val n = ins.read(buf)
@@ -155,11 +175,15 @@ class UpdateManager(private val context: Context) {
                         }
                     }
                     // Adhoora download installer ko "corrupt package" deta hai — pehle hi rok do
-                    if (total > 0 && read < total) complete = false
-                    if (!complete || out.length() == 0L) { out.delete(); return@withContext null }
+                    if ((total > 0 && read < total) || tmp.length() == 0L) {
+                        tmp.delete(); return@withContext null
+                    }
                 }
+                if (out.exists()) out.delete()
+                if (!tmp.renameTo(out)) { tmp.delete(); return@withContext null }
                 out
-            } catch (e: Exception) { null }
+            } catch (e: CancellationException) { tmp.delete(); throw e }
+              catch (e: Exception) { tmp.delete(); null }
         }
 
     fun canInstallPackages(): Boolean =
@@ -169,11 +193,15 @@ class UpdateManager(private val context: Context) {
 
     fun requestInstallPermission() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !canInstallPackages()) {
-            context.startActivity(
-                Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES)
-                    .setData(Uri.parse("package:${context.packageName}"))
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            )
+            // Bug fix: kuch OEMs par ye activity nahi milti — bina try/catch
+            // ActivityNotFoundException se crash hota tha.
+            try {
+                context.startActivity(
+                    Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES)
+                        .setData(Uri.parse("package:${context.packageName}"))
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                )
+            } catch (_: Exception) {}
         }
     }
 

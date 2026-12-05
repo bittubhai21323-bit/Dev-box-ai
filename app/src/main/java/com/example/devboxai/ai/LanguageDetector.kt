@@ -1,6 +1,7 @@
 package com.example.devboxai.ai
 
 import com.google.mlkit.nl.languageid.LanguageIdentification
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.tasks.await
 
 object LanguageDetector {
@@ -13,7 +14,8 @@ object LanguageDetector {
         return try {
             val code = client.identifyLanguage(text).await()
             if (code == "und") deviceLang() else code
-        } catch (_: Exception) { deviceLang() }
+        } catch (e: CancellationException) { throw e }
+          catch (_: Exception) { deviceLang() }
     }
 
     fun base(lang: String): String = lang.substringBefore("-").lowercase()

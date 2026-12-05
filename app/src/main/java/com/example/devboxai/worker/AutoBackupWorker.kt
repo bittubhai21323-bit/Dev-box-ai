@@ -27,11 +27,22 @@ class AutoBackupWorker(context: Context, params: WorkerParameters) : Worker(cont
             }
             val r = runBlocking { BackupManager(applicationContext).createBackup(pwd) }
             if (r.ok) {
-                // Backup ke saath data server par bhi save karo (best effort)
-                val syncMsg = runBlocking { com.example.devboxai.firebase.CloudSync.syncNow(applicationContext) }
+                // Backup ke saath data server par bhi save karo (best effort).
+                // Sync fail ho to poora kaam retry hota tha — backup dobara
+                // banta rehta tha. Sync ki galti yahin niglo.
+                val syncMsg = try {
+                    runBlocking { com.example.devboxai.firebase.CloudSync.syncNow(applicationContext) }
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    "sync fail (backup local safe hai)"
+                }
                 NotificationHelper.show(applicationContext, "Auto-backup", r.message + " | " + syncMsg)
                 Result.success()
             } else Result.retry()
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            // WorkManager ne kaam roka hai — retry karke turant dobara mat chalao
+            throw e
         } catch (_: Exception) { Result.retry() }
     }
 }

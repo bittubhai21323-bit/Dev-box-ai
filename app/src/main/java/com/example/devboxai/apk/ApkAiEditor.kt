@@ -17,6 +17,10 @@ class ApkAiEditor(
     private val keystore = KeystoreManager(context)
 
     companion object {
+        // Sirf is fix se pehle bane keystore ke liye fallback — naye
+        // keystore random password se bante hain (KeystoreManager dekho)
+        private const val LEGACY_KEYSTORE_PASSWORD = "boss12345"
+
         private val EDIT_WORDS = listOf(
             "edit", "badal", "badlo", "change", "fix", "theek", "naam", "name",
             "version", "icon", "title", "label", "package", "permission", "color", "rang"
@@ -40,7 +44,9 @@ class ApkAiEditor(
         return when {
             lower == "help" || lower.isBlank() -> HELP
             lower.startsWith("build") -> buildAll()
-            lower.startsWith("edit ") -> edit(lower.removePrefix("edit ").trim().ifBlank { instruction })
+            // Original case rakho — lower wali instruction se app ka naam /
+            // package jaisi case-sensitive cheezein bigad jati thi
+            lower.startsWith("edit ") -> edit(instruction.trim().substring(5).trim().ifBlank { instruction })
             else -> edit(instruction)
         }
     }
@@ -105,9 +111,16 @@ $content
         val a = modder.zipalign()
         sb.append(if (a.ok) "✓ Zipalign ho gaya\n" else "✗ Zipalign fail:\n${a.log.takeLast(500)}\n")
         if (!a.ok) return sb.toString()
-        val ks = keystore.generate("boss12345")
+        // Naya keystore random password se bane (private file me save).
+        // Purana keystore (is fix se pehle bana) ho aur saved password na
+        // ho to purana default hi chalega — warna purane users ka sign
+        // fail ho jayega. Naye keystore kabhi default par nahi bante.
+        val ksPassword = keystore.storedPassword()
+            ?: if (keystore.exists()) LEGACY_KEYSTORE_PASSWORD
+               else keystore.randomPassword().also { keystore.savePassword(it) }
+        val ks = keystore.generate(ksPassword)
         if (!ks.ok) return sb.toString() + "Keystore fail: ${ks.message}"
-        val s = modder.sign("boss12345")
+        val s = modder.sign(ksPassword)
         sb.append(if (s.ok) "✓ Sign ho gaya\n" else "✗ Sign fail:\n${s.log.takeLast(500)}\n")
         if (!s.ok) return sb.toString()
         val v = modder.verify()

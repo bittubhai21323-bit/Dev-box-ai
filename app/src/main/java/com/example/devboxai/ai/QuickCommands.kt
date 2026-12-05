@@ -24,7 +24,13 @@ import java.util.Locale
  */
 object QuickCommands {
 
-    private val client = OkHttpClient()
+    // Bug fix (audit 2026-12-05): explicit timeouts rakho taaki slow
+    // network par command atka na rahe.
+    private val client = OkHttpClient.Builder()
+        .connectTimeout(10, java.util.concurrent.TimeUnit.SECONDS)
+        .readTimeout(20, java.util.concurrent.TimeUnit.SECONDS)
+        .writeTimeout(10, java.util.concurrent.TimeUnit.SECONDS)
+        .build()
 
     private val jokes = listOf(
         "Teacher: Batao, samundar me nimbu ka ped kyun nahi ugta? Student: Kyunki samundar me machhliyan nimbu paani pee jati hain! 😄",
@@ -83,8 +89,11 @@ object QuickCommands {
                 if (arg.isBlank()) "Sheher ka naam likho, jaise: /mausam Patna"
                 else withContext(Dispatchers.IO) {
                     try {
+                        // Bug fix: sirf space encode hota tha — arg me ?/&/#
+                        // daal kar URL badla ja sakta tha. Poora encode karo.
+                        val city = java.net.URLEncoder.encode(arg, "UTF-8").replace("+", "%20")
                         val req = Request.Builder()
-                            .url("https://wttr.in/${arg.replace(" ", "%20")}?format=3")
+                            .url("https://wttr.in/$city?format=3")
                             .build()
                         client.newCall(req).execute().use { res ->
                             if (res.isSuccessful) res.body?.string()?.trim() ?: "Mausam nahi mila"
@@ -105,8 +114,12 @@ object QuickCommands {
                 if (arg.isBlank()) "Hisaab likho, jaise: /calc 25*4+10"
                 else try {
                     val result = Calculator.eval(arg)
-                    val pretty = if (result == result.toLong().toDouble()) result.toLong().toString() else result.toString()
-                    "$arg = $pretty"
+                    // Bug fix: 1/0 par "Infinity" jawab aata tha.
+                    if (!result.isFinite()) "Hisaab ka jawab nahi banta (zero se divide?)"
+                    else {
+                        val pretty = if (result == result.toLong().toDouble()) result.toLong().toString() else result.toString()
+                        "$arg = $pretty"
+                    }
                 } catch (_: Exception) {
                     "Hisaab samajh nahi aaya. Sirf + - * / % aur ( ) use karo."
                 }
@@ -276,6 +289,9 @@ object QuickCommands {
 /** Tiny arithmetic evaluator: + - * / % parentheses, decimals, unary minus. */
 private object Calculator {
     fun eval(expr: String): Double {
+        // Bug fix: bahut lambi / gehri nesting wali expression par
+        // StackOverflowError (Error, Exception nahi) se app crash hota tha.
+        if (expr.length > 200) throw IllegalArgumentException("too long")
         val parser = Parser(expr.replace(" ", ""))
         val value = parser.parseExpression()
         if (parser.pos != parser.text.length) throw IllegalArgumentException("bad expr")
@@ -284,6 +300,7 @@ private object Calculator {
 
     private class Parser(val text: String) {
         var pos = 0
+        private var depth = 0
 
         fun parseExpression(): Double {
             var value = parseTerm()
@@ -311,6 +328,8 @@ private object Calculator {
 
         fun parseFactor(): Double {
             if (pos >= text.length) throw IllegalArgumentException("eof")
+            if (++depth > 50) throw IllegalArgumentException("too deep")
+            try {
             return when (text[pos]) {
                 '-' -> { pos++; -parseFactor() }
                 '+' -> { pos++; parseFactor() }
@@ -328,6 +347,7 @@ private object Calculator {
                     text.substring(start, pos).toDouble()
                 }
             }
+            } finally { depth-- }
         }
     }
 }

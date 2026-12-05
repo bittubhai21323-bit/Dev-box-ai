@@ -14,6 +14,19 @@ class FileManager(private val context: Context) {
     fun delete(file: DocumentFile): Boolean = file.delete()
     fun rename(file: DocumentFile, newName: String): Boolean = file.renameTo(newName)
     fun readText(file: DocumentFile): String = try {
-        context.contentResolver.openInputStream(file.uri)?.bufferedReader()?.use { it.readText() } ?: ""
+        // Poori file memory me mat laao — badi file par OOM hota tha.
+        // Editor ke liye pehle 2 MB kaafi hain, aage ka kata hua dikhega.
+        val maxBytes = 2 * 1024 * 1024
+        context.contentResolver.openInputStream(file.uri)?.use { input ->
+            val buf = ByteArray(maxBytes)
+            var total = 0
+            while (total < maxBytes) {
+                val n = input.read(buf, total, maxBytes - total)
+                if (n == -1) break
+                total += n
+            }
+            val text = String(buf, 0, total, Charsets.UTF_8)
+            if (total == maxBytes && input.read() != -1) text + "\n\n… (file badi hai, aage ka hissa nahi dikhaya)" else text
+        } ?: ""
     } catch (_: Exception) { "" }
 }

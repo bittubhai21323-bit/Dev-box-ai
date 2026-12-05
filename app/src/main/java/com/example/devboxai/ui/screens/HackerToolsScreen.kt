@@ -22,7 +22,8 @@ fun HackerToolsScreen() {
 
     var numInput by rememberSaveable { mutableStateOf("") }
     var numOut by rememberSaveable { mutableStateOf("") }
-    var pwInput by rememberSaveable { mutableStateOf("") }
+    // Asli password bundle me plain nahi — sirf remember
+    var pwInput by remember { mutableStateOf("") }
     var pwOut by rememberSaveable { mutableStateOf("") }
     var pwLen by rememberSaveable { mutableStateOf(12f) }
     var pwSym by rememberSaveable { mutableStateOf(true) }
@@ -72,6 +73,7 @@ fun HackerToolsScreen() {
                 OutlinedTextField(
                     value = pwInput, onValueChange = { pwInput = it },
                     label = { Text("Password check karo") },
+                    visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
                     modifier = Modifier.fillMaxWidth(), singleLine = true
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

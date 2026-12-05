@@ -9,12 +9,19 @@ object FirebaseJsonParser {
         // File me 2 apps ho sakte hai (devboxai + dady.me) — sahi wala package se chuno,
         // pehla wala blindly lene se galat app connect ho jata tha
         val clients = root.getJSONArray("client")
+        if (clients.length() == 0) return Result.failure(IllegalArgumentException("JSON me koi client/app nahi hai"))
         var client = clients.getJSONObject(0)
+        var matched = false
         for (i in 0 until clients.length()) {
             val c = clients.optJSONObject(i) ?: continue
             val pkg = c.optJSONObject("client_info")
                 ?.optJSONObject("android_client_info")?.optString("package_name", "")
-            if (pkg == "com.example.devboxai") { client = c; break }
+            if (pkg == "com.example.devboxai") { client = c; matched = true; break }
+        }
+        // Bug fix: kai apps wali file me package match na ho to pehla (galat)
+        // app chup-chaap connect ho jata tha — ab saaf error do.
+        if (!matched && clients.length() > 1) {
+            return Result.failure(IllegalArgumentException("Is JSON me com.example.devboxai wala app nahi mila"))
         }
         val projectId = projectInfo.optString("project_id", "")
         val gcmSenderId = projectInfo.optString("project_number", "")

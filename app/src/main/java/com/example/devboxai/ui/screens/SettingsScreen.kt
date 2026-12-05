@@ -11,7 +11,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.example.devboxai.SettingsStore
 import com.example.devboxai.update.UpdateManager
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 @Composable
 fun SettingsScreen() {
@@ -91,7 +93,7 @@ fun SettingsScreen() {
         Text(certHash, style = MaterialTheme.typography.bodySmall)
         var updateUrl by rememberSaveable { mutableStateOf("") }
         var updateStamp by rememberSaveable { mutableStateOf("") }
-        var downloading by remember { mutableStateOf(false) }
+        var downloading by rememberSaveable { mutableStateOf(false) }
         var progress by rememberSaveable { mutableStateOf(0) }
 
         OutlinedButton(onClick = {
@@ -117,18 +119,23 @@ fun SettingsScreen() {
                     downloading = true; progress = 0
                     updateStatus = "Download ho raha hai..."
                     scope.launch {
-                        val file = updater.downloadApk(updateUrl) { p -> progress = p }
-                        downloading = false
-                        if (file != null) {
-                            // markInstalled sirf tab, jab installer khul jaye —
-                            // pehle mark karne se cancel karne par update gayab ho jata tha
-                            val launched = updater.installApk(file)
-                            if (launched) {
-                                updater.markInstalled(updateStamp)
-                                updateUrl = ""
-                                updateStatus = "Install ho raha hai..."
-                            } else updateStatus = "Install fail — dobara try karo"
-                        } else updateStatus = "Download fail — internet check karo"
+                        try {
+                            val file = updater.downloadApk(updateUrl) { p -> progress = p }
+                            if (file != null) {
+                                // markInstalled sirf tab, jab installer khul jaye —
+                                // pehle mark karne se cancel karne par update gayab ho jata tha
+                                val launched = updater.installApk(file)
+                                if (launched) {
+                                    updater.markInstalled(updateStamp)
+                                    updateUrl = ""
+                                    updateStatus = "Install ho raha hai..."
+                                } else updateStatus = "Install fail — dobara try karo"
+                            } else updateStatus = "Download fail — internet check karo"
+                        } catch (_: Exception) {
+                            updateStatus = "Download fail — internet check karo"
+                        } finally {
+                            downloading = false
+                        }
                     }
                 }
             }, modifier = Modifier.fillMaxWidth()) { Text("Update install karo") }
@@ -143,29 +150,35 @@ fun SettingsScreen() {
         Text("Crash Reports", style = MaterialTheme.typography.titleSmall)
         var crashText by rememberSaveable { mutableStateOf<String?>(null) }
         OutlinedButton(onClick = {
-            val dirs = listOfNotNull(
-                java.io.File(ctx.filesDir, "crashes"),
-                ctx.getExternalFilesDir(null)?.let { java.io.File(it, "crashes") }
-            )
-            val files = dirs.flatMap { d -> d.listFiles()?.toList() ?: emptyList() }
-                .sortedByDescending { it.lastModified() }
-            val heartbeat = try {
-                val hb = java.io.File(ctx.filesDir, "hud_heartbeat.log")
-                if (hb.exists()) "\n\n══ HUD HEARTBEAT (aakhri lines) ══\n" + hb.readLines().takeLast(25).joinToString("\n")
-                else ""
-            } catch (_: Exception) { "" }
-            crashText = (if (files.isEmpty()) "Koi crash report nahi hai ✓"
-            else files.take(3).joinToString("\n\n══════════\n\n") { f ->
-                "📄 ${f.name}\n" + try { f.readText().take(3000) } catch (_: Exception) { "(padh nahi paya)" }
-            }) + heartbeat
+            // File padhna main thread par tha — badi crash file par UI jam
+            // ho jata tha. Ab IO thread par padho.
+            scope.launch {
+                crashText = withContext(Dispatchers.IO) {
+                    val dirs = listOfNotNull(
+                        java.io.File(ctx.filesDir, "crashes"),
+                        ctx.getExternalFilesDir(null)?.let { java.io.File(it, "crashes") }
+                    )
+                    val files = dirs.flatMap { d -> d.listFiles()?.toList() ?: emptyList() }
+                        .sortedByDescending { it.lastModified() }
+                    val heartbeat = try {
+                        val hb = java.io.File(ctx.filesDir, "hud_heartbeat.log")
+                        if (hb.exists()) "\n\n══ HUD HEARTBEAT (aakhri lines) ══\n" + hb.readLines().takeLast(25).joinToString("\n")
+                        else ""
+                    } catch (_: Exception) { "" }
+                    (if (files.isEmpty()) "Koi crash report nahi hai ✓"
+                    else files.take(3).joinToString("\n\n══════════\n\n") { f ->
+                        "📄 ${f.name}\n" + try { f.readText().take(3000) } catch (_: Exception) { "(padh nahi paya)" }
+                    }) + heartbeat
+                }
+            }
         }, modifier = Modifier.fillMaxWidth()) { Text("Crash reports dekho") }
-        if (crashText != null) {
+        crashText?.let { ct ->
             AlertDialog(
                 onDismissRequest = { crashText = null },
                 title = { Text("Crash Reports") },
                 text = {
                     Box(Modifier.fillMaxWidth().heightIn(max = 450.dp).verticalScroll(rememberScrollState())) {
-                        Text(crashText!!, fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace, style = MaterialTheme.typography.bodySmall)
+                        Text(ct, fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace, style = MaterialTheme.typography.bodySmall)
                     }
                 },
                 confirmButton = { TextButton(onClick = { crashText = null }) { Text("Band karo") } }

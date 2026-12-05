@@ -10,17 +10,25 @@ import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 
 class VoiceInputHelper(
-    private val context: Context,
+    context: Context,
     private val onResult: (String) -> Unit,
     private val onError: (String) -> Unit = {}
 ) {
+    // Activity context pakadne se recognizer ke jeevan bhar Activity leak
+    // hoti thi — sirf application context rakho.
+    private val appContext = context.applicationContext
     private var recognizer: SpeechRecognizer? = null
     private val handler = Handler(Looper.getMainLooper())
     private var retriedBusy = false
-    private var finished = false
+    @Volatile private var finished = false
 
     fun start() {
-        if (!SpeechRecognizer.isRecognitionAvailable(context)) {
+        // SpeechRecognizer sirf main thread par banta/chalta hai
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            handler.post { start() }
+            return
+        }
+        if (!SpeechRecognizer.isRecognitionAvailable(appContext)) {
             onError("Speech recognition unavailable"); return
         }
         // Take the mic: pause background wake-word listening so the two
@@ -28,17 +36,24 @@ class VoiceInputHelper(
         // "recognizer busy" and look switched off).
         MicCoordinator.chatMicActive = true
         MicCoordinator.pauseWake()
-        startInternal()
+        startInternal(0)
     }
 
-    private fun startInternal() {
+    private fun startInternal(tries: Int) {
         if (finished) return
-        // Never listen while DevBox itself is speaking — wait for TTS to end
+        // Never listen while DevBox itself is speaking — wait for TTS to end.
+        // Pehle ye loop bina seema ke chalta tha: ttsSpeaking kabhi atka to
+        // caller hamesha ke liye latka rehta tha. ~12s baad error de do.
         if (MicCoordinator.ttsSpeaking) {
-            handler.postDelayed({ startInternal() }, 300)
+            if (tries >= 40) {
+                finish()
+                onError("Voice error: TTS busy")
+                return
+            }
+            handler.postDelayed({ startInternal(tries + 1) }, 300)
             return
         }
-        recognizer = SpeechRecognizer.createSpeechRecognizer(context).apply {
+        recognizer = SpeechRecognizer.createSpeechRecognizer(appContext).apply {
             setRecognitionListener(object : RecognitionListener {
                 override fun onResults(r: Bundle?) {
                     val text = r?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
@@ -49,11 +64,11 @@ class VoiceInputHelper(
                 override fun onError(error: Int) {
                     // ERROR_RECOGNIZER_BUSY (8): the wake recognizer may still
                     // be releasing the mic — retry once shortly after.
-                    if (error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY && !retriedBusy) {
+                    if (error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY && !retriedBusy && !finished) {
                         retriedBusy = true
                         try { recognizer?.destroy() } catch (_: Exception) {}
                         recognizer = null
-                        handler.postDelayed({ startInternal() }, 700)
+                        handler.postDelayed({ startInternal(0) }, 700)
                         return
                     }
                     finish()
@@ -83,6 +98,7 @@ class VoiceInputHelper(
     private fun finish() {
         if (finished) return
         finished = true
+        handler.removeCallbacksAndMessages(null)
         try { recognizer?.destroy() } catch (_: Exception) {}
         recognizer = null
         // Hand the mic back to wake-word listening
@@ -90,5 +106,12 @@ class VoiceInputHelper(
         MicCoordinator.resumeWake()
     }
 
-    fun destroy() = finish()
+    fun destroy() {
+        // Recognizer ke methods main thread ke bahar crash kar sakte hain
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            handler.post { finish() }
+        } else {
+            finish()
+        }
+    }
 }

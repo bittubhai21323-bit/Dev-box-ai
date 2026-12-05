@@ -40,7 +40,8 @@ class ProcessGuardian(
         pm.getInstalledApplications(flags).forEach { app ->
             if (app.packageName == context.packageName) return@forEach
             if ((app.flags and ApplicationInfo.FLAG_SYSTEM) != 0) return@forEach
-            val pkgInfo = pm.getPackageInfo(app.packageName, flags)
+            // Scan ke beech app uninstall ho jaye to poora scan fail na ho
+            val pkgInfo = try { pm.getPackageInfo(app.packageName, flags) } catch (_: Exception) { return@forEach }
             val perms = pkgInfo.requestedPermissions ?: return@forEach
             val dangerList = mutableListOf<String>()
             for (p in perms) when (p) {
@@ -57,8 +58,8 @@ class ProcessGuardian(
                 "android.permission.ACCESS_FINE_LOCATION" -> dangerList.add("Precise location")
             }
             if (dangerList.isNotEmpty()) {
-                risky.add(RiskyApp(app.packageName,
-                    pm.getApplicationLabel(app).toString(), dangerList.distinct()))
+                val label = try { pm.getApplicationLabel(app).toString() } catch (_: Exception) { app.packageName }
+                risky.add(RiskyApp(app.packageName, label, dangerList.distinct()))
             }
         }
         risky.sortedByDescending { it.risks.size }

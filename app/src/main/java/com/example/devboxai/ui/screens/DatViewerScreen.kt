@@ -17,6 +17,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
@@ -38,11 +39,12 @@ import kotlinx.coroutines.withContext
 fun DatViewerScreen() {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var status by remember { mutableStateOf(".dat file chuno") }
-    var contentText by remember { mutableStateOf("") }
-    var aiText by remember { mutableStateOf("") }
+    // Rotation par analysis/AI jawab na khoye — saveable rakho (busy nahi)
+    var status by rememberSaveable { mutableStateOf(".dat file chuno") }
+    var contentText by rememberSaveable { mutableStateOf("") }
+    var aiText by rememberSaveable { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
-    var summaryForAi by remember { mutableStateOf("") }
+    var summaryForAi by rememberSaveable { mutableStateOf("") }
 
     fun stringsOf(data: ByteArray, minLen: Int = 4, max: Int = 300): List<String> {
         val out = mutableListOf<String>(); val cur = StringBuilder()
@@ -132,16 +134,19 @@ fun DatViewerScreen() {
                 if (summaryForAi.isBlank()) { status = "Pehle file chuno"; return@Button }
                 busy = true
                 scope.launch {
-                    val prompt = "Ek .dat file ki jaankari ye hai:\n$summaryForAi\n\n" +
-                        "Hindi me simple shabdon me batao: (1) is file me kya likha/data hai, " +
-                        "(2) ye kis kaam aati hogi (iska use kya hai), (3) koi khaas baat dikhe to wo bhi."
-                    aiText = try {
-                        val app = context.applicationContext as DevBoxApp
-                        val store = SettingsStore(context)
-                        ConversationEngine(app.db.chatDao(), { store.openAiKey }, { context }).askAiRaw(prompt)
+                    try {
+                        val prompt = "Ek .dat file ki jaankari ye hai:\n$summaryForAi\n\n" +
+                            "Hindi me simple shabdon me batao: (1) is file me kya likha/data hai, " +
+                            "(2) ye kis kaam aati hogi (iska use kya hai), (3) koi khaas baat dikhe to wo bhi."
+                        aiText = try {
+                            val app = context.applicationContext as DevBoxApp
+                            val store = SettingsStore(context)
+                            ConversationEngine(app.db.chatDao(), { store.openAiKey }, { context }).askAiRaw(prompt)
+                        }
+                        catch (e: Exception) { "AI jawab nahi de paya: ${e.message}" }
+                    } finally {
+                        busy = false
                     }
-                    catch (e: Exception) { "AI jawab nahi de paya: ${e.message}" }
-                    busy = false
                 }
             },
             enabled = !busy,

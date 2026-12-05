@@ -22,21 +22,30 @@ class CrashHandler(
     override fun uncaughtException(thread: Thread, throwable: Throwable) {
         try {
             saveCrash(throwable)
-            CoroutineScope(Dispatchers.IO).launch {
-                try { BugReporter(context).uploadPending() } catch (_: Exception) {}
-            }
+            // Yahan coroutine se upload kabhi nahi hota — previous handler
+            // process ko turant maar deta hai. Upload agle launch par
+            // DevBoxApp.onCreate se hota hai, isliye yahan sirf save karo.
             try {
                 NotificationHelper.show(context, "⚠️ DevBox crashed",
                     "Bug report saved. Next launch will auto-heal.")
             } catch (_: Exception) {}
         } catch (_: Exception) {}
-        finally { previous?.uncaughtException(thread, throwable) }
+        finally {
+            if (previous != null) {
+                previous.uncaughtException(thread, throwable)
+            } else {
+                // Koi previous handler nahi to process ko zombie mat chhodo
+                try { android.os.Process.killProcess(android.os.Process.myPid()) } catch (_: Exception) { }
+                try { System.exit(1) } catch (_: Exception) { }
+            }
+        }
     }
 
     private fun saveCrash(t: Throwable) {
         val dir = File(context.filesDir, "crashes").apply { mkdirs() }
         val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
-        val file = File(dir, "crash_$stamp.txt")
+        // Millis bhi jodo — ek hi second me do crash ek dusre ko overwrite karte the
+        val file = File(dir, "crash_${stamp}_${System.currentTimeMillis() % 100000}.txt")
         val sw = StringWriter()
         t.printStackTrace(PrintWriter(sw))
         val info = buildString {
@@ -50,10 +59,18 @@ class CrashHandler(
             appendLine(sw.toString())
         }
         file.writeText(info)
+        // Crash loop me disk na bhare — sirf naye 20 rakho
+        try {
+            dir.listFiles()?.filter { it.isFile }
+                ?.sortedByDescending { it.lastModified() }?.drop(20)
+                ?.forEach { it.delete() }
+        } catch (_: Exception) {}
         // Also copy to external files dir so the user can share the crash report
         try {
-            val extDir = File(context.getExternalFilesDir(null), "crashes").apply { mkdirs() }
-            File(extDir, file.name).writeText(info)
+            context.getExternalFilesDir(null)?.let { extBase ->
+                val extDir = File(extBase, "crashes").apply { mkdirs() }
+                File(extDir, file.name).writeText(info)
+            }
         } catch (_: Exception) {}
         // And to public Downloads/DevBoxCrashes (readable from Termux / Files app)
         try {
@@ -83,6 +100,14 @@ class CrashHandler(
     }
 
     private fun appVersion(): String = try {
-        context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "?"
+        if (android.os.Build.VERSION.SDK_INT >= 33) {
+            context.packageManager.getPackageInfo(
+                context.packageName,
+                android.content.pm.PackageManager.PackageInfoFlags.of(0)
+            ).versionName ?: "?"
+        } else {
+            @Suppress("DEPRECATION")
+            context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "?"
+        }
     } catch (_: Exception) { "?" }
 }

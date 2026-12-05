@@ -8,6 +8,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
@@ -26,15 +27,26 @@ import java.io.File
 fun FileEditorScreen() {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var fileName by remember { mutableStateOf("") }
-    var status by remember { mutableStateOf("Koi bhi file chuno") }
-    var isText by remember { mutableStateOf(false) }
-    var textContent by remember { mutableStateOf("") }
+    // Text edits rotation par na khoye — text state saveable rakho.
+    // bytes (64MB tak) bundle me nahi ja sakta, wo remember hi rahega:
+    // binary mode me rotation ke baad file dobara chunni padegi.
+    var fileName by rememberSaveable { mutableStateOf("") }
+    var status by rememberSaveable { mutableStateOf("Koi bhi file chuno") }
+    var isText by rememberSaveable { mutableStateOf(false) }
+    // Bahut bada text (2MB tak) saved-state bundle me dalne se
+    // TransactionTooLargeException aa sakta hai — 200KB se bada ho to
+    // save mat karo (rotation par wapas file se padhna padega).
+    var textContent by rememberSaveable(
+        stateSaver = androidx.compose.runtime.saveable.Saver<String, String>(
+            save = { if (it.length <= 200_000) it else "" },
+            restore = { it }
+        )
+    ) { mutableStateOf("") }
     var bytes by remember { mutableStateOf<ByteArray?>(null) }
     var hexText by remember { mutableStateOf("") }
-    var offsetInput by remember { mutableStateOf("") }
-    var patchInput by remember { mutableStateOf("") }
-    var newName by remember { mutableStateOf("") }
+    var offsetInput by rememberSaveable { mutableStateOf("") }
+    var patchInput by rememberSaveable { mutableStateOf("") }
+    var newName by rememberSaveable { mutableStateOf("") }
 
     fun hexDump(data: ByteArray, limit: Int = 16384): String {
         val sb = StringBuilder(); val n = minOf(data.size, limit); var i = 0
@@ -76,16 +88,27 @@ fun FileEditorScreen() {
     }
 
     suspend fun saveBytes(data: ByteArray, name: String): String = withContext(Dispatchers.IO) {
-        try {
-            val dir = File(
+        // Android 11+ scoped storage: public Downloads me File se likhna bina
+        // All-Files permission ke fail hota hai — pehle wahan try karo, fail
+        // ho to app ke apne Downloads folder me save karo (hamesha chalega).
+        val dirs = listOfNotNull(
+            File(
                 android.os.Environment.getExternalStoragePublicDirectory(
                     android.os.Environment.DIRECTORY_DOWNLOADS
                 ), "DevBox"
-            ).apply { mkdirs() }
-            val f = File(dir, safeName(name, "edited-file"))
-            if (!f.canonicalPath.startsWith(dir.canonicalPath)) return@withContext "Error: galat naam"
-            f.writeBytes(data); f.absolutePath
-        } catch (e: Exception) { "Error: ${e.message}" }
+            ),
+            context.getExternalFilesDir(android.os.Environment.DIRECTORY_DOWNLOADS)?.let { File(it, "DevBox") }
+        )
+        var lastError = "koi folder nahi mila"
+        for (dir in dirs) {
+            try {
+                dir.mkdirs()
+                val f = File(dir, safeName(name, "edited-file"))
+                if (!f.canonicalPath.startsWith(dir.canonicalPath)) return@withContext "Error: galat naam"
+                f.writeBytes(data); return@withContext f.absolutePath
+            } catch (e: Exception) { lastError = e.message ?: "likh nahi paya" }
+        }
+        "Error: $lastError"
     }
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
@@ -99,13 +122,23 @@ fun FileEditorScreen() {
             bytes = data
             fileName = uri.lastPathSegment ?: "file"
             newName = fileName
-            val printable = data.count { val c = it.toInt() and 0xFF; c in 9..13 || c in 32..126 }
-            isText = data.isNotEmpty() && printable.toDouble() / data.size > 0.85 && data.size < 2_000_000
+            // 64MB par count/decode main thread par UI jam kar deta tha —
+            // ye kaam Default dispatcher par karo.
+            val (txt, isTxt, hex) = withContext(Dispatchers.Default) {
+                val printable = data.count { val c = it.toInt() and 0xFF; c in 9..13 || c in 32..126 }
+                val t = data.isNotEmpty() && printable.toDouble() / data.size > 0.85 && data.size < 2_000_000
+                Triple(
+                    if (t) try { String(data, Charsets.UTF_8) } catch (_: Exception) { "" } else "",
+                    t,
+                    if (t) "" else hexDump(data)
+                )
+            }
+            isText = isTxt
             if (isText) {
-                textContent = try { String(data, Charsets.UTF_8) } catch (_: Exception) { "" }
+                textContent = txt
                 status = "$fileName — Text file, edit kar sakte ho"
             } else {
-                hexText = hexDump(data)
+                hexText = hex
                 status = "$fileName — Binary file, hex me edit karo"
             }
         }
@@ -143,14 +176,16 @@ fun FileEditorScreen() {
             Spacer(Modifier.height(8.dp))
             Button(
                 onClick = {
-                    val data = bytes ?: return@Button
+                    val data = bytes
+                    if (data == null) { status = "Pehle file chuno"; return@Button }
                     val off = offsetInput.trim().removePrefix("0x").toIntOrNull(16)
                     val patch = patchInput.trim().replace(" ", "")
                     if (off == null || patch.length % 2 != 0 || patch.isEmpty()) { status = "Offset ya bytes galat hai"; return@Button }
                     val patchBytes = try {
                         ByteArray(patch.length / 2) { patch.substring(it * 2, it * 2 + 2).toInt(16).toByte() }
                     } catch (_: Exception) { status = "Bytes hex me likho"; return@Button }
-                    if (off < 0 || off + patchBytes.size > data.size) { status = "Offset file se bahar hai"; return@Button }
+                    // off + size overflow ho sakta tha (bada hex offset) — ghata kar check karo
+                    if (off < 0 || off > data.size - patchBytes.size) { status = "Offset file se bahar hai"; return@Button }
                     val copy = data.copyOf(); patchBytes.copyInto(copy, off)
                     bytes = copy; hexText = hexDump(copy)
                     status = "Patch lag gaya — ab Save karo"
@@ -171,7 +206,8 @@ fun FileEditorScreen() {
                 scope.launch {
                     val data = if (isText) textContent.toByteArray(Charsets.UTF_8) else bytes
                     if (data == null) { status = "Pehle file chuno"; return@launch }
-                    status = "Save ho gaya: ${saveBytes(data, newName)}"
+                    val result = saveBytes(data, newName)
+                    status = if (result.startsWith("Error")) "✗ Save fail — $result" else "Save ho gaya: $result"
                 }
             },
             modifier = Modifier.fillMaxWidth()

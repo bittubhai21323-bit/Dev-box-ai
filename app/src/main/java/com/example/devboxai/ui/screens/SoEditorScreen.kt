@@ -3,11 +3,13 @@ package com.example.devboxai.ui.screens
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
@@ -28,18 +30,21 @@ import java.nio.ByteOrder
 fun SoEditorScreen() {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var fileName by remember { mutableStateOf("") }
+    // Typed inputs + tab rotation par bache rahein; bade parsed texts aur
+    // bytes bundle me nahi ja sakte, wo remember hi rahenge (rotation ke
+    // baad file dobara chunni padegi).
+    var fileName by rememberSaveable { mutableStateOf("") }
     var bytes by remember { mutableStateOf<ByteArray?>(null) }
-    var status by remember { mutableStateOf(".so file chuno") }
-    var tab by remember { mutableStateOf(0) } // 0 Info 1 Sections 2 Symbols 3 Strings 4 Hex
+    var status by rememberSaveable { mutableStateOf(".so file chuno") }
+    var tab by rememberSaveable { mutableStateOf(0) } // 0 Info 1 Sections 2 Symbols 3 Strings 4 Hex
     var infoText by remember { mutableStateOf("") }
     var sectionsText by remember { mutableStateOf("") }
     var symbolsText by remember { mutableStateOf("") }
     var stringsText by remember { mutableStateOf("") }
     var hexText by remember { mutableStateOf("") }
-    var searchInput by remember { mutableStateOf("") }
-    var offsetInput by remember { mutableStateOf("") }
-    var patchInput by remember { mutableStateOf("") }
+    var searchInput by rememberSaveable { mutableStateOf("") }
+    var offsetInput by rememberSaveable { mutableStateOf("") }
+    var patchInput by rememberSaveable { mutableStateOf("") }
 
     fun hexDump(data: ByteArray, limit: Int = 16384): String {
         val sb = StringBuilder()
@@ -191,12 +196,15 @@ fun SoEditorScreen() {
             fileName = uri.lastPathSegment ?: "file.so"
             // Security (2026-12-05): kharab/malformed ELF par parser crash
             // ho sakta tha (galat offsets) — try/catch se app bachega.
-            val (info, secs, syms) = withContext(Dispatchers.Default) {
-                try { parseElf(data) } catch (_: Exception) { Triple("ELF parse error — file kharab lagti hai", "", "") }
+            // Strings/hex bhi Default par — 64MB file par main thread jam
+            // ho jata tha.
+            val parsed = withContext(Dispatchers.Default) {
+                val triple = try { parseElf(data) } catch (_: Exception) { Triple("ELF parse error — file kharab lagti hai", "", "") }
+                Triple(triple, extractStrings(data), hexDump(data))
             }
-            infoText = info; sectionsText = secs; symbolsText = syms
-            stringsText = extractStrings(data)
-            hexText = hexDump(data)
+            infoText = parsed.first.first; sectionsText = parsed.first.second; symbolsText = parsed.first.third
+            stringsText = parsed.second
+            hexText = parsed.third
             status = "$fileName — ${data.size} bytes"
         }
     }
@@ -208,7 +216,7 @@ fun SoEditorScreen() {
         Spacer(Modifier.height(8.dp))
         Button(onClick = { picker.launch("*/*") }, modifier = Modifier.fillMaxWidth()) { Text(".so file chuno") }
         Spacer(Modifier.height(8.dp))
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             listOf("Info", "Sections", "Symbols", "Strings", "Hex").forEachIndexed { idx, label ->
                 FilterChip(selected = tab == idx, onClick = { tab = idx }, label = { Text(label, fontSize = 12.sp) })
             }
@@ -223,8 +231,11 @@ fun SoEditorScreen() {
         val shown = when (tab) {
             0 -> infoText; 1 -> sectionsText; 2 -> symbolsText; 3 -> stringsText; else -> hexText
         }
-        val filtered = if (searchInput.isBlank()) shown
+        // Har recomposition par poora text filter na ho — sirf badlav par karo
+        val filtered = remember(shown, searchInput) {
+            if (searchInput.isBlank()) shown
             else shown.lines().filter { it.contains(searchInput, ignoreCase = true) }.joinToString("\n")
+        }
         Box(Modifier.weight(1f).fillMaxWidth()) {
             Text(filtered, fontSize = 12.sp, modifier = Modifier.verticalScroll(rememberScrollState()))
         }
@@ -243,14 +254,16 @@ fun SoEditorScreen() {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Button(
                 onClick = {
-                    val data = bytes ?: return@Button
+                    val data = bytes
+                    if (data == null) { status = "Pehle .so file chuno"; return@Button }
                     val off = offsetInput.trim().removePrefix("0x").toIntOrNull(16)
                     val patch = patchInput.trim().replace(" ", "")
                     if (off == null || patch.length % 2 != 0 || patch.isEmpty()) { status = "Offset ya bytes galat hai"; return@Button }
                     val patchBytes = try {
                         ByteArray(patch.length / 2) { patch.substring(it * 2, it * 2 + 2).toInt(16).toByte() }
                     } catch (_: Exception) { status = "Bytes hex me likho"; return@Button }
-                    if (off < 0 || off + patchBytes.size > data.size) { status = "Offset file se bahar hai"; return@Button }
+                    // off + size overflow ho sakta tha (bada hex offset) — ghata kar check karo
+                    if (off < 0 || off > data.size - patchBytes.size) { status = "Offset file se bahar hai"; return@Button }
                     val copy = data.copyOf(); patchBytes.copyInto(copy, off)
                     bytes = copy; hexText = hexDump(copy)
                     status = "Patch lag gaya — ab Save karo"
@@ -259,21 +272,33 @@ fun SoEditorScreen() {
             ) { Text("Patch karo") }
             Button(
                 onClick = {
-                    val data = bytes ?: return@Button
+                    val data = bytes
+                    if (data == null) { status = "Pehle .so file chuno"; return@Button }
                     scope.launch {
                         val out = withContext(Dispatchers.IO) {
-                            try {
-                                val dir = File(
+                            // Scoped storage: public Downloads fail ho to app
+                            // ke apne Downloads folder me save karo.
+                            val dirs = listOfNotNull(
+                                File(
                                     android.os.Environment.getExternalStoragePublicDirectory(
                                         android.os.Environment.DIRECTORY_DOWNLOADS
                                     ), "DevBox"
-                                ).apply { mkdirs() }
-                                val f = File(dir, safeName(fileName, "edited.so"))
-                                if (!f.canonicalPath.startsWith(dir.canonicalPath)) return@withContext "Error: galat naam"
-                                f.writeBytes(data); f.absolutePath
-                            } catch (e: Exception) { "Error: ${e.message}" }
+                                ),
+                                context.getExternalFilesDir(android.os.Environment.DIRECTORY_DOWNLOADS)?.let { File(it, "DevBox") }
+                            )
+                            var lastError = "koi folder nahi mila"
+                            var saved: String? = null
+                            for (dir in dirs) {
+                                try {
+                                    dir.mkdirs()
+                                    val f = File(dir, safeName(fileName, "edited.so"))
+                                    if (!f.canonicalPath.startsWith(dir.canonicalPath)) return@withContext "Error: galat naam"
+                                    f.writeBytes(data); saved = f.absolutePath; break
+                                } catch (e: Exception) { lastError = e.message ?: "likh nahi paya" }
+                            }
+                            saved ?: "Error: $lastError"
                         }
-                        status = "Save ho gaya: $out"
+                        status = if (out.startsWith("Error")) "✗ Save fail — $out" else "Save ho gaya: $out"
                     }
                 },
                 modifier = Modifier.weight(1f)

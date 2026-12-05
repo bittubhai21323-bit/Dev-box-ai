@@ -78,7 +78,7 @@ private fun BlockedTab(app: DevBoxApp, blocker: AppBlocker, scope: kotlinx.corou
         }
         Spacer(Modifier.height(8.dp))
         LazyColumn(Modifier.weight(1f)) {
-            items(blocked) { b ->
+            items(blocked, key = { it.packageName }) { b ->
                 Card(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
                     Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
@@ -161,6 +161,13 @@ private fun RootOpsTab(context: android.content.Context) {
     val scope = rememberCoroutineScope()
     LaunchedEffect(Unit) { rootStatus = RootProcessManager.checkRoot(context) }
     fun runOp(cmd: String, okText: String) {
+        // Package field seedha root shell me jata hai — asli package
+        // naam ke alawa kuch bhi yahin rok do (quote/semicolon wala
+        // naam root command ban sakta tha)
+        if (!RootProcessManager.isValidPackage(pkg)) {
+            out = "✗ Galat package naam — sirf asli package do (jaise com.whatsapp)"
+            return
+        }
         out = "Chal raha hai…"
         scope.launch { out = RootProcessManager.runRoot(context, cmd, okText) }
     }

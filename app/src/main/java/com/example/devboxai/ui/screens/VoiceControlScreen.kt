@@ -20,6 +20,8 @@ import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.OpenInNew
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.listSaver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -37,6 +39,12 @@ import kotlinx.coroutines.launch
 
 data class VoiceRow(val cmd: String, val res: String, val lang: String)
 
+// History tab-switch/rotation par gayab na ho — saveable saver (flat list)
+private val voiceHistorySaver = listSaver<List<VoiceRow>, String>(
+    save = { list -> list.flatMap { listOf(it.cmd, it.res, it.lang) } },
+    restore = { saved -> saved.chunked(3).filter { it.size == 3 }.map { VoiceRow(it[0], it[1], it[2]) } }
+)
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun VoiceControlScreen() {
@@ -45,17 +53,29 @@ fun VoiceControlScreen() {
     val accessibilityOn by produceState(DevAccessibilityService.isRunning()) {
         while (true) { value = DevAccessibilityService.isRunning(); delay(1000) }
     }
-    val history = remember { mutableStateListOf<VoiceRow>() }
-    var typed by remember { mutableStateOf("") }
-    var lastLang by remember { mutableStateOf("—") }
+    var history by rememberSaveable(stateSaver = voiceHistorySaver) { mutableStateOf<List<VoiceRow>>(emptyList()) }
+    var typed by rememberSaveable { mutableStateOf("") }
+    var lastLang by rememberSaveable { mutableStateOf("—") }
     var chatting by remember { mutableStateOf(false) }
-    var voiceStatus by remember { mutableStateOf("") }
+    var voiceStatus by rememberSaveable { mutableStateOf("") }
+
+    // Agar recognizer kabhi jawab hi na de to Speak button hamesha disabled
+    // na rahe — 2 minute baad chatting khud reset ho jayega.
+    LaunchedEffect(chatting) {
+        if (chatting) {
+            delay(120_000)
+            if (chatting) {
+                chatting = false
+                voiceStatus = "Voice chat timeout — dobara Speak dabao"
+            }
+        }
+    }
 
     fun startVoiceChat() {
         chatting = true
         voiceStatus = ""
         manager.listenAndChat(
-            onHistory = { cmd, res, lang -> lastLang = lang; history.add(0, VoiceRow(cmd, res, lang)) },
+            onHistory = { cmd, res, lang -> lastLang = lang; history = (listOf(VoiceRow(cmd, res, lang)) + history).take(50) },
             onEnd = { chatting = false }
         )
     }
@@ -127,7 +147,7 @@ fun VoiceControlScreen() {
         Row(verticalAlignment = Alignment.CenterVertically) {
             OutlinedTextField(value = typed, onValueChange = { typed = it }, label = { Text("Type to test") }, modifier = Modifier.weight(1f))
             Spacer(Modifier.width(8.dp))
-            Button(onClick = { if (typed.isNotBlank()) { manager.execute(typed) { cmd, res, lang -> lastLang = lang; history.add(0, VoiceRow(cmd, res, lang)) }; typed = "" } }) { Text("Run") }
+            Button(onClick = { if (typed.isNotBlank()) { manager.execute(typed) { cmd, res, lang -> lastLang = lang; history = (listOf(VoiceRow(cmd, res, lang)) + history).take(50) }; typed = "" } }) { Text("Run") }
         }
         Spacer(Modifier.height(12.dp))
         Button(onClick = { context.startForegroundService(Intent(context, WakeWordService::class.java)) }, modifier = Modifier.fillMaxWidth()) { Text("\"Hey DevBox\" hands-free ON") }
@@ -144,7 +164,7 @@ fun VoiceControlScreen() {
                                 onClick = {
                                     if (row.cmd.isNotBlank()) {
                                         manager.execute(row.cmd) { cmd, res, lang ->
-                                            lastLang = lang; history.add(0, VoiceRow(cmd, res, lang))
+                                            lastLang = lang; history = (listOf(VoiceRow(cmd, res, lang)) + history).take(50)
                                         }
                                     }
                                 },

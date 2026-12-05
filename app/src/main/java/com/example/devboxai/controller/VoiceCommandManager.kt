@@ -15,15 +15,19 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 
-class VoiceCommandManager(private val context: Context) {
+class VoiceCommandManager(context: Context) {
 
-    private val controller = PhoneController(context)
-    private val tts = MultilingualTts(context)
-    private val app = context.applicationContext as DevBoxApp
-    private val store = SettingsStore(context)
-    private val aiEngine = ConversationEngine(app.db.chatDao(), { store.openAiKey }, { context })
+    // Activity context pakadne se screen band hone ke baad bhi Activity
+    // leak hoti thi (scope kabhi cancel nahi hota tha) — sirf app context.
+    private val appContext = context.applicationContext
+    private val controller = PhoneController(appContext)
+    private val tts = MultilingualTts(appContext)
+    private val app = appContext as DevBoxApp
+    private val store = SettingsStore(appContext)
+    private val aiEngine = ConversationEngine(app.db.chatDao(), { store.openAiKey }, { appContext })
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    private val job = SupervisorJob()
+    private val scope = CoroutineScope(job + Dispatchers.Main)
     private val aiConversationId = "voice-fallback"
 
     fun speak(text: String, lang: String = "en") { tts.speak(text, lang) }
@@ -40,7 +44,7 @@ class VoiceCommandManager(private val context: Context) {
     fun listenAndExecute(onHistory: (String, String, String) -> Unit = { _, _, _ -> }) {
         lateinit var helper: VoiceInputHelper
         helper = VoiceInputHelper(
-            context,
+            appContext,
             onResult = { raw ->
                 scope.launch {
                     val lang = LanguageDetector.detect(raw)
@@ -86,12 +90,17 @@ class VoiceCommandManager(private val context: Context) {
         if (round >= 12 || errors >= 2) { onEnd(); return }
         lateinit var helper: VoiceInputHelper
         helper = VoiceInputHelper(
-            context,
+            appContext,
             onResult = { raw ->
                 helper.destroy()
                 val t = raw.trim().lowercase()
                 when {
-                    t.isBlank() -> chatRound(round, errors + 1, onHistory, onEnd)
+                    // Khali result/error par turant naya recognizer wake wale
+                    // se takrata tha — chhota sa gap do.
+                    t.isBlank() -> scope.launch {
+                        kotlinx.coroutines.delay(400)
+                        chatRound(round, errors + 1, onHistory, onEnd)
+                    }
                     isStopWord(t) -> {
                         scope.launch { speak("Theek hai Boss, baat band karta hoon", LanguageDetector.detect(raw)) }
                         onHistory(raw, "Baat band", "hi")
@@ -106,7 +115,12 @@ class VoiceCommandManager(private val context: Context) {
                     }
                 }
             },
-            onError = { chatRound(round, errors + 1, onHistory, onEnd) }
+            onError = {
+                scope.launch {
+                    kotlinx.coroutines.delay(400)
+                    chatRound(round, errors + 1, onHistory, onEnd)
+                }
+            }
         )
         helper.start()
     }
@@ -146,5 +160,10 @@ class VoiceCommandManager(private val context: Context) {
         catch (e: Exception) { Personality.forLang(lang).error("AI unavailable") }
     }
 
-    fun shutdown() { tts.shutdown() }
+    fun shutdown() {
+        // Pehle sirf TTS band hota tha — scope ke coroutines mare hue
+        // service/screen me callback dete rehte the.
+        job.cancel()
+        tts.shutdown()
+    }
 }

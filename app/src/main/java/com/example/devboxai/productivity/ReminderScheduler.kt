@@ -5,6 +5,7 @@ import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.os.Build
 import com.example.devboxai.NotificationHelper
 import com.example.devboxai.data.Reminder
 
@@ -16,15 +17,34 @@ class ReminderReceiver : BroadcastReceiver() {
 }
 
 object ReminderScheduler {
-    fun schedule(context: Context, reminder: Reminder) {
-        val am = context.getSystemService(AlarmManager::class.java) ?: return
-        val pi = PendingIntent.getBroadcast(
-            context, reminder.id.toInt(),
-            Intent(context, ReminderReceiver::class.java).putExtra("title", reminder.title),
+
+    // Reminder aur Routine dono ReminderReceiver ko hi bulate hain — bina
+    // alag action/requestCode ke ek hi id wala reminder aur routine ek
+    // dusre ka PendingIntent overwrite kar dete the.
+    const val ACTION = "com.example.devboxai.REMINDER"
+
+    private fun pendingIntent(context: Context, id: Long, title: String?): PendingIntent {
+        val intent = Intent(context, ReminderReceiver::class.java).setAction(ACTION)
+        if (title != null) intent.putExtra("title", title)
+        return PendingIntent.getBroadcast(
+            context, id.toInt(), intent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
+    }
+
+    fun schedule(context: Context, reminder: Reminder) {
+        val am = context.getSystemService(AlarmManager::class.java) ?: return
+        val pi = pendingIntent(context, reminder.id, reminder.title)
         try {
-            am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, reminder.triggerAt, pi)
+            // API 31+ par exact alarm permission na ho to SecurityException
+            // aata tha — pehle check karke inexact par gir jao.
+            val canExact = Build.VERSION.SDK_INT < Build.VERSION_CODES.S ||
+                am.canScheduleExactAlarms()
+            if (canExact) {
+                am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, reminder.triggerAt, pi)
+            } else {
+                am.set(AlarmManager.RTC_WAKEUP, reminder.triggerAt, pi)
+            }
         } catch (_: SecurityException) {
             am.set(AlarmManager.RTC_WAKEUP, reminder.triggerAt, pi)
         }
@@ -32,10 +52,6 @@ object ReminderScheduler {
 
     fun cancel(context: Context, id: Long) {
         val am = context.getSystemService(AlarmManager::class.java) ?: return
-        val pi = PendingIntent.getBroadcast(
-            context, id.toInt(), Intent(context, ReminderReceiver::class.java),
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-        am.cancel(pi)
+        am.cancel(pendingIntent(context, id, null))
     }
 }

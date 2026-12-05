@@ -9,12 +9,15 @@ object FirebaseInit {
 
     private fun app(): FirebaseApp? = FirebaseBootstrap.app()
 
+    // Bug fix (audit 2026-12-05): app() aur getInstance() ke beech FirebaseApp
+    // delete ho jaye (re-init) to getInstance exception deta tha — callers
+    // null-safety maan ke chalte the, isliye yahan bhi try/catch se null do.
     val auth: FirebaseAuth?
-        get() = app()?.let { FirebaseAuth.getInstance(it) }
+        get() = try { app()?.let { FirebaseAuth.getInstance(it) } } catch (_: Exception) { null }
     val firestore: FirebaseFirestore?
-        get() = app()?.let { FirebaseFirestore.getInstance(it) }
+        get() = try { app()?.let { FirebaseFirestore.getInstance(it) } } catch (_: Exception) { null }
     val messaging: FirebaseMessaging?
-        get() = app()?.get(FirebaseMessaging::class.java)
+        get() = try { app()?.get(FirebaseMessaging::class.java) } catch (_: Exception) { null }
 
     const val DOC_CONFIG = "devbox/config"
     const val COLL_COMMANDS = "devbox_commands"
@@ -23,8 +26,10 @@ object FirebaseInit {
 
     fun registerFcmToken(onToken: (String?) -> Unit) {
         val m = messaging ?: run { onToken(null); return }
-        m.token.addOnCompleteListener { task ->
-            onToken(if (task.isSuccessful) task.result else null)
-        }
+        try {
+            m.token.addOnCompleteListener { task ->
+                onToken(if (task.isSuccessful) task.result else null)
+            }
+        } catch (_: Exception) { onToken(null) }
     }
 }

@@ -31,7 +31,8 @@ object DailyTools {
             conn.connectTimeout = 8000
             conn.readTimeout = 8000
             try {
-                BitmapFactory.decodeStream(conn.inputStream)
+                if (conn.responseCode != 200) return@withContext null
+                conn.inputStream.use { BitmapFactory.decodeStream(it) }
             } finally {
                 conn.disconnect()
             }
@@ -62,7 +63,7 @@ object DailyTools {
     // ---------- Number Converter (Binary/Hex/Decimal/Octal) ----------
     fun convertNumber(input: String, fromBase: Int): String {
         return try {
-            val clean = input.trim().removePrefix("0x").removePrefix("0b")
+            val clean = input.trim().removePrefix("0x").removePrefix("0X").removePrefix("0b").removePrefix("0B")
             val value = clean.toLong(fromBase)
             "Decimal: $value\nBinary: ${value.toString(2)}\nOctal: ${value.toString(8)}\nHex: ${value.toString(16).uppercase()}"
         } catch (e: Exception) {
@@ -85,7 +86,10 @@ object DailyTools {
             val broadcast = network or (mask.inv() and 0xFFFFFFFFL)
             val hosts = if (cidr >= 31) 0 else (1L shl (32 - cidr)) - 2
             fun toIp(v: Long) = "${(v shr 24) and 0xFF}.${(v shr 16) and 0xFF}.${(v shr 8) and 0xFF}.${v and 0xFF}"
-            "Network: ${toIp(network)}\nBroadcast: ${toIp(broadcast)}\nSubnet Mask: ${toIp(mask)}\nPehla host: ${toIp(network + 1)}\nAakhri host: ${toIp(broadcast - 1)}\nTotal hosts: $hosts"
+            // /31 aur /32 par usable host range hota hi nahi — ulta range mat dikhao
+            val firstHost = if (cidr >= 31) "-" else toIp(network + 1)
+            val lastHost = if (cidr >= 31) "-" else toIp(broadcast - 1)
+            "Network: ${toIp(network)}\nBroadcast: ${toIp(broadcast)}\nSubnet Mask: ${toIp(mask)}\nPehla host: $firstHost\nAakhri host: $lastHost\nTotal hosts: $hosts"
         } catch (e: Exception) {
             "Galat format — jaise: 192.168.1.5/24"
         }
@@ -97,8 +101,11 @@ object DailyTools {
             val parts = token.trim().split(".")
             if (parts.size < 2) return "Ye JWT token nahi lagta (2-3 hisse hote hain, dot se alag)"
             fun decode(part: String): String {
-                val bytes = android.util.Base64.decode(part, android.util.Base64.URL_SAFE or android.util.Base64.NO_WRAP)
-                return JSONObject(String(bytes)).toString(2)
+                // JWT base64url bina padding ke aata hai — Android decoder
+                // ko padding chahiye, warna sahi token bhi fail hota hai
+                val padded = part + "=".repeat((4 - part.length % 4) % 4)
+                val bytes = android.util.Base64.decode(padded, android.util.Base64.URL_SAFE or android.util.Base64.NO_WRAP)
+                return JSONObject(String(bytes, Charsets.UTF_8)).toString(2)
             }
             "HEADER:\n${decode(parts[0])}\n\nPAYLOAD:\n${decode(parts[1])}\n\nNote: Signature check nahi hua — sirf padha gaya hai."
         } catch (e: Exception) {
@@ -116,16 +123,27 @@ object DailyTools {
 
     // ---------- Ping ----------
     suspend fun ping(host: String): String = withContext(Dispatchers.IO) {
+        var proc: Process? = null
         try {
-            val clean = host.trim().removePrefix("https://").removePrefix("http://").substringBefore("/")
-            val proc = ProcessBuilder("/system/bin/ping", "-c", "4", clean)
+            val raw = host.trim().removePrefix("https://").removePrefix("http://").substringBefore("/")
+            // Port hatao (example.com:8080), par IPv6 (kai colon) ko mat todo
+            val clean = if (raw.count { it == ':' } == 1) raw.substringBefore(":") else raw
+            // "-" se shuru hone wala host ping ka flag ban jata hai
+            // (jaise -f flood) — sirf hostname/IP hi jaane do
+            if (clean.isBlank() || clean.startsWith("-") || clean.any { it.isWhitespace() }) {
+                return@withContext "Galat host — sirf hostname ya IP do (jaise google.com ya 8.8.8.8)"
+            }
+            val p = ProcessBuilder("/system/bin/ping", "-c", "4", "-W", "3", clean)
                 .redirectErrorStream(true).start()
-            val out = BufferedReader(InputStreamReader(proc.inputStream)).readText()
-            proc.waitFor()
+            proc = p
+            val out = BufferedReader(InputStreamReader(p.inputStream)).use { it.readText() }
+            if (!p.waitFor(20, java.util.concurrent.TimeUnit.SECONDS)) p.destroyForcibly()
             out.lines().filter { it.contains("time=") || it.contains("packets") || it.contains("min/avg") }
                 .joinToString("\n").ifBlank { out.take(400) }
         } catch (e: Exception) {
             "Error: ${e.message}"
+        } finally {
+            try { proc?.destroy() } catch (_: Exception) { }
         }
     }
 
@@ -139,17 +157,21 @@ object DailyTools {
             conn.readTimeout = 30000
             val start = System.currentTimeMillis()
             var total = 0L
-            conn.inputStream.use { input ->
-                val buf = ByteArray(16384)
-                while (true) {
-                    val n = input.read(buf)
-                    if (n == -1) break
-                    total += n
+            try {
+                if (conn.responseCode != 200) return@withContext "Error: speed server ne jawab nahi diya (${conn.responseCode})"
+                conn.inputStream.use { input ->
+                    val buf = ByteArray(16384)
+                    while (true) {
+                        val n = input.read(buf)
+                        if (n == -1) break
+                        total += n
+                    }
                 }
+            } finally {
+                conn.disconnect()
             }
-            conn.disconnect()
             val secs = (System.currentTimeMillis() - start) / 1000.0
-            val mbps = (total * 8) / (secs * 1_000_000)
+            val mbps = if (secs > 0) (total * 8) / (secs * 1_000_000) else 0.0
             "Download speed: ${"%.1f".format(mbps)} Mbps\n(${total / 1_000_000} MB in ${"%.1f".format(secs)} sec)"
         } catch (e: Exception) {
             "Error: ${e.message} (internet check karo)"
@@ -183,13 +205,19 @@ object DailyTools {
     suspend fun macLookup(mac: String): String = withContext(Dispatchers.IO) {
         try {
             val clean = mac.trim()
-            val conn = URL("https://api.macvendors.com/${URLEncoder.encode(clean, "UTF-8")}")
+            // URLEncoder ":" ko %3A bana deta tha jisse lookup fail hota
+            // tha — MAC ke safe characters seedha path me jaane do
+            if (!clean.matches(Regex("^[0-9A-Fa-f:.\\-]+$"))) {
+                return@withContext "Nahi mila — MAC galat hai ya company list me nahi hai"
+            }
+            val conn = URL("https://api.macvendors.com/$clean")
                 .openConnection() as HttpURLConnection
             conn.connectTimeout = 8000
             conn.readTimeout = 8000
             conn.setRequestProperty("User-Agent", "DevBoxAI/15")
             try {
-                val text = BufferedReader(InputStreamReader(conn.inputStream)).readText()
+                if (conn.responseCode != 200) return@withContext "Nahi mila — MAC galat hai ya company list me nahi hai"
+                val text = BufferedReader(InputStreamReader(conn.inputStream)).use { it.readText() }
                 "Company: $text"
             } finally {
                 conn.disconnect()
@@ -201,7 +229,8 @@ object DailyTools {
 
     // ---------- Device Info ----------
     fun deviceInfo(context: Context): String {
-        val am = context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
+        val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+            ?: return "Device info nahi mila"
         val mem = ActivityManager.MemoryInfo()
         am.getMemoryInfo(mem)
         val stat = StatFs(context.filesDir.path)

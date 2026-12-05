@@ -7,6 +7,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
@@ -52,9 +53,24 @@ fun ChatScreen() {
     var input by rememberSaveable { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     val messages by app.db.chatDao().messages(conversationId).collectAsState(initial = emptyList())
+    val listState = rememberLazyListState()
 
+    // Naya message aane par neeche scroll karo — pehle jawab screen ke
+    // neeche chhupa rehta tha, Boss ko khud scroll karna padta tha.
+    LaunchedEffect(messages.size) {
+        if (messages.isNotEmpty()) {
+            try { listState.animateScrollToItem(messages.lastIndex) } catch (_: Exception) {}
+        }
+    }
+
+    // Ek hi recognizer rakho — har tap par naya helper banane se purana
+    // recognizer leak hota tha aur mic ke liye ladta tha.
+    var voiceHelper by remember { mutableStateOf<VoiceInputHelper?>(null) }
     val micPerm = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        if (granted) VoiceInputHelper(context, onResult = { input = it }).start()
+        if (granted) {
+            voiceHelper?.destroy()
+            voiceHelper = VoiceInputHelper(context, onResult = { input = it }).also { it.start() }
+        }
     }
 
     // Voice wale saare features chat section ke andar hi hain (Boss ki baat)
@@ -70,7 +86,7 @@ fun ChatScreen() {
             return@Column
         }
     Column(Modifier.fillMaxSize().padding(12.dp)) {
-        LazyColumn(Modifier.weight(1f)) {
+        LazyColumn(Modifier.weight(1f), state = listState) {
             items(messages) { m ->
                 Card(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
                     Row(Modifier.padding(10.dp), verticalAlignment = Alignment.Top) {
@@ -103,17 +119,27 @@ fun ChatScreen() {
             IconButton(enabled = !busy && input.isNotBlank(), onClick = {
                 val q = input; input = ""; busy = true
                 scope.launch {
-                    val reply = engine.send(conversationId, q)
-                    // Boss's rule (2026-12-04): DevBox chat ke message khud na padhe.
-                    // Reply sirf screen par dikhega; sunna ho to Volume button dabao.
-                    busy = false
+                    try {
+                        engine.send(conversationId, q)
+                        // Boss's rule (2026-12-04): DevBox chat ke message khud na padhe.
+                        // Reply sirf screen par dikhega; sunna ho to Volume button dabao.
+                    } catch (_: Exception) {
+                        // send() ke andar error reply save ho jata hai; yahan sirf
+                        // busy reset pakka karo taaki Send button atke nahi.
+                    } finally {
+                        busy = false
+                    }
                 }
             }) { Icon(Icons.Default.Send, "Send") }
-            IconButton(onClick = { messages.lastOrNull()?.let { tts.speak(it.content) } }) {
+            IconButton(onClick = {
+                val last = messages.lastOrNull()
+                if (last != null) tts.speak(last.content)
+                else android.widget.Toast.makeText(context, "Pehle ek message bhejo", android.widget.Toast.LENGTH_SHORT).show()
+            }) {
                 Icon(Icons.Default.VolumeUp, "Speak")
             }
         }
     }
     }
-    DisposableEffect(Unit) { onDispose { tts.shutdown() } }
+    DisposableEffect(Unit) { onDispose { tts.shutdown(); voiceHelper?.destroy() } }
 }

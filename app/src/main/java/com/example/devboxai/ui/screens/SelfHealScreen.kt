@@ -10,13 +10,16 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import com.example.devboxai.SettingsStore
 import com.example.devboxai.backup.BackupManager
 import com.example.devboxai.crash.BugReporter
 import com.example.devboxai.selfheal.HealthChecker
 import com.example.devboxai.update.UpdateManager
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 
 @Composable
@@ -34,11 +37,21 @@ fun SelfHealScreen() {
     var crashes by remember { mutableStateOf<List<File>>(emptyList()) }
     // Auto-backup wala hi password yahan dikhega — ek hi password har jagah.
     // (Purane manual backup "boss12345" se bane hain to restore ke time wo type karna hoga.)
-    var pw by rememberSaveable { mutableStateOf(store.backupPassword) }
+    // Password saveable bundle me plain nahi rakhna — sirf remember (rotation
+    // par dobara type karna padega, lekin leak nahi hoga).
+    var pw by remember { mutableStateOf(store.backupPassword) }
     var health by remember { mutableStateOf<HealthChecker.Report?>(null) }
     var dlProgress by rememberSaveable { mutableStateOf(0) }
+    var showResetConfirm by remember { mutableStateOf(false) }
 
-    fun refresh() { backups = bm.listBackups(); crashes = br.localCrashes() }
+    // listBackups/localCrashes disk IO hai — main thread par mat karo
+    fun refresh() {
+        scope.launch {
+            val b = withContext(Dispatchers.IO) { bm.listBackups() }
+            val c = withContext(Dispatchers.IO) { br.localCrashes() }
+            backups = b; crashes = c
+        }
+    }
     LaunchedEffect(Unit) { refresh() }
 
     Column(Modifier.fillMaxSize().padding(12.dp).verticalScroll(rememberScrollState())) {
@@ -60,15 +73,15 @@ fun SelfHealScreen() {
         Card(Modifier.fillMaxWidth()) {
             Column(Modifier.padding(12.dp)) {
                 Text("Backup", style = MaterialTheme.typography.titleSmall)
-                OutlinedTextField(value = pw, onValueChange = { pw = it }, label = { Text("Backup password") }, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(value = pw, onValueChange = { pw = it }, label = { Text("Backup password") }, visualTransformation = PasswordVisualTransformation(), singleLine = true, modifier = Modifier.fillMaxWidth())
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(onClick = { scope.launch { status = "Creating…"; if (pw.isNotBlank()) store.backupPassword = pw; status = bm.createBackup(pw).message; refresh() } }) { Text("Create") }
+                    Button(onClick = { scope.launch { status = "Creating…"; try { if (pw.isNotBlank()) store.backupPassword = pw; status = bm.createBackup(pw).message } catch (e: Exception) { status = "✗ Backup fail: ${e.message}" }; refresh() } }) { Text("Create") }
                     OutlinedButton(onClick = { refresh() }) { Text("Refresh") }
                 }
                 backups.forEach { f ->
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(f.name, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace, modifier = Modifier.weight(1f))
-                        TextButton(onClick = { scope.launch { status = "Restoring…"; status = bm.restoreBackup(f, pw).message } }) { Text("Restore") }
+                        TextButton(onClick = { scope.launch { status = "Restoring…"; status = try { bm.restoreBackup(f, pw).message } catch (e: Exception) { "✗ Restore fail: ${e.message}" } } }) { Text("Restore") }
                     }
                 }
             }
@@ -79,7 +92,7 @@ fun SelfHealScreen() {
             Column(Modifier.padding(12.dp)) {
                 Text("Crash reports: ${crashes.size}", style = MaterialTheme.typography.titleSmall)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(onClick = { scope.launch { status = "Uploading…"; status = "Uploaded ${br.uploadPending()}"; refresh() } }) { Text("Upload") }
+                    Button(onClick = { scope.launch { status = "Uploading…"; status = try { "Uploaded ${br.uploadPending()}" } catch (e: Exception) { "✗ Upload fail: ${e.message}" }; refresh() } }) { Text("Upload") }
                     OutlinedButton(onClick = { br.clearLocal(); refresh(); status = "Cleared" }) { Text("Clear") }
                 }
             }
@@ -118,7 +131,22 @@ fun SelfHealScreen() {
         }
         Spacer(Modifier.height(10.dp))
 
-        Button(onClick = { scope.launch { hc.resetDatabase(); status = "DB wiped" } }, colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)) { Text("Reset database") }
+        // Ek tap me poora DB ud jata tha — pehle confirm mango
+        Button(onClick = { showResetConfirm = true }, colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)) { Text("Reset database") }
+        if (showResetConfirm) {
+            AlertDialog(
+                onDismissRequest = { showResetConfirm = false },
+                title = { Text("Database reset karein?") },
+                text = { Text("Saara local data (chat, tasks, journal, reminders) mit jayega. Ye wapas nahi aayega.") },
+                confirmButton = {
+                    TextButton(onClick = {
+                        showResetConfirm = false
+                        scope.launch { status = try { hc.resetDatabase(); "DB wiped" } catch (e: Exception) { "✗ Reset fail: ${e.message}" } }
+                    }) { Text("Ha, reset karo") }
+                },
+                dismissButton = { TextButton(onClick = { showResetConfirm = false }) { Text("Cancel") } }
+            )
+        }
 
         if (status.isNotBlank()) Text(status, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace, modifier = Modifier.padding(top = 12.dp))
     }

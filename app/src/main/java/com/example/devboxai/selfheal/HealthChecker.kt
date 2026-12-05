@@ -33,13 +33,16 @@ class HealthChecker(private val context: Context) {
             else fixes.add("No backup available. Use reset option below.")
         }
 
-        val cache = context.cacheDir
-        val cacheSize = cache.walkTopDown().filter { it.isFile }.sumOf { it.length() }
-        if (cacheSize > 50L * 1024 * 1024) {
-            issues.add(Issue("Cache large", "${cacheSize / 1024 / 1024} MB — auto-cleanable", true))
-            cache.listFiles()?.forEach { it.deleteRecursively() }
-            fixes.add("Cache cleared (${cacheSize / 1024 / 1024}MB freed)")
-        }
+        // Cache scan fail ho jaye (permission/race) to poora check fail na ho
+        try {
+            val cache = context.cacheDir
+            val cacheSize = cache.walkTopDown().filter { it.isFile }.sumOf { it.length() }
+            if (cacheSize > 50L * 1024 * 1024) {
+                issues.add(Issue("Cache large", "${cacheSize / 1024 / 1024} MB — auto-cleanable", true))
+                cache.listFiles()?.forEach { it.deleteRecursively() }
+                fixes.add("Cache cleared (${cacheSize / 1024 / 1024}MB freed)")
+            }
+        } catch (e: Exception) { Log.w("Health", "cache check failed", e) }
 
         val crashDir = java.io.File(context.filesDir, "crashes")
         val crashCount = crashDir.listFiles()?.size ?: 0
@@ -55,10 +58,12 @@ class HealthChecker(private val context: Context) {
         try {
             val dbPath = context.getDatabasePath("devbox.db")
             try { app.db.close() } catch (_: Exception) {}
-            dbPath.delete()
+            val deleted = dbPath.delete()
             java.io.File(dbPath.path + "-wal").delete()
             java.io.File(dbPath.path + "-shm").delete()
-            true
+            java.io.File(dbPath.path + "-journal").delete()
+            // File gayi hi nahi to jhootha "success" mat do
+            deleted || !dbPath.exists()
         } catch (_: Exception) { false }
     }
 }

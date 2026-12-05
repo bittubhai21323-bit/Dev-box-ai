@@ -10,6 +10,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.example.devboxai.DevBoxApp
@@ -43,9 +44,11 @@ fun RemoteScreen(onGoToSetup: () -> Unit = {}) {
     val flags by app.remoteConfig.flags.collectAsState()
     val lastSync by app.remoteConfig.lastSync.collectAsState()
     var email by rememberSaveable { mutableStateOf("") }
-    var password by rememberSaveable { mutableStateOf("") }
+    // Admin password saveable bundle me plain nahi — sirf remember
+    var password by remember { mutableStateOf("") }
     var authMsg by rememberSaveable { mutableStateOf("") }
     var signedIn by remember { mutableStateOf(AdminAuth.isSignedIn) }
+    var authBusy by remember { mutableStateOf(false) }
 
     Column(Modifier.fillMaxSize().padding(12.dp).verticalScroll(rememberScrollState())) {
         Text("Firebase Live Control", style = MaterialTheme.typography.titleMedium)
@@ -72,11 +75,11 @@ fun RemoteScreen(onGoToSetup: () -> Unit = {}) {
             Column(Modifier.padding(12.dp)) {
                 Text(if (signedIn) "✓ Admin signed in" else "Admin login", style = MaterialTheme.typography.titleSmall)
                 if (!signedIn) {
-                    OutlinedTextField(value = email, onValueChange = { email = it }, label = { Text("Email") }, modifier = Modifier.fillMaxWidth())
-                    OutlinedTextField(value = password, onValueChange = { password = it }, label = { Text("Password") }, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(value = email, onValueChange = { email = it }, label = { Text("Email") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(value = password, onValueChange = { password = it }, label = { Text("Password") }, visualTransformation = PasswordVisualTransformation(), singleLine = true, modifier = Modifier.fillMaxWidth())
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(onClick = { scope.launch { AdminAuth.signIn(email, password).onSuccess { signedIn = true; authMsg = "Signed in" }.onFailure { authMsg = "Error: ${it.message}" } } }) { Text("Sign in") }
-                        OutlinedButton(onClick = { scope.launch { AdminAuth.signUp(email, password).onSuccess { signedIn = true; authMsg = "Created" }.onFailure { authMsg = "Error: ${it.message}" } } }) { Text("Create") }
+                        Button(onClick = { scope.launch { authBusy = true; try { AdminAuth.signIn(email.trim(), password).onSuccess { signedIn = true; authMsg = "Signed in" }.onFailure { authMsg = "Error: ${it.message}" } } finally { authBusy = false } } }, enabled = !authBusy && email.isNotBlank() && password.isNotBlank()) { Text(if (authBusy) "Ruko…" else "Sign in") }
+                        OutlinedButton(onClick = { scope.launch { authBusy = true; try { AdminAuth.signUp(email.trim(), password).onSuccess { signedIn = true; authMsg = "Created" }.onFailure { authMsg = "Error: ${it.message}" } } finally { authBusy = false } } }, enabled = !authBusy && email.isNotBlank() && password.isNotBlank()) { Text("Create") }
                     }
                 } else {
                     Button(onClick = { AdminAuth.signOut(); signedIn = false }) { Text("Sign out") }

@@ -6,6 +6,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 
@@ -97,7 +98,7 @@ private val LESSONS = listOf(
 
 @Composable
 fun CyberLearnScreen() {
-    var openIndex by remember { mutableStateOf(-1) }
+    var openIndex by rememberSaveable { mutableStateOf(-1) }
 
     Column(Modifier.fillMaxSize().padding(12.dp).verticalScroll(rememberScrollState())) {
         Text("🎓 Cyber Security Seekho", style = MaterialTheme.typography.titleMedium)

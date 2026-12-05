@@ -35,11 +35,25 @@ fun FilesScreen() {
     var codeOnly by rememberSaveable { mutableStateOf(false) }
     // Remember the picked root folder so returning to this tab restores it
     var rootUri by rememberSaveable { mutableStateOf<String?>(null) }
+    // Rotation par subfolder position na khoye — current folder + back-stack
+    // ke URI save karo (DocumentFile khud saveable nahi hai).
+    var currentUri by rememberSaveable { mutableStateOf<String?>(null) }
+    var stackUris by rememberSaveable(
+        stateSaver = androidx.compose.runtime.saveable.listSaver<List<String>, String>(
+            save = { it }, restore = { it }
+        )
+    ) { mutableStateOf<List<String>>(emptyList()) }
 
     fun load(dir: DocumentFile) {
         current = dir
-        val raw = fm.list(dir)
-        files = if (codeOnly) CodeFileManager.filter(raw) else raw
+        currentUri = dir.uri.toString()
+        stackUris = pathStack.map { it.uri.toString() }
+        // DocumentFile.listFiles() content-resolver IPC hai — main thread
+        // par bade folder me UI jam ho jata tha, isliye IO par karo.
+        scope.launch {
+            val raw = withContext(Dispatchers.IO) { fm.list(dir) }
+            files = if (codeOnly) CodeFileManager.filter(raw) else raw
+        }
     }
 
     fun openDir(dir: DocumentFile) {
@@ -55,12 +69,26 @@ fun FilesScreen() {
 
     LaunchedEffect(Unit) {
         if (current == null) {
-            // Restore from saved state, else from prefs (survives app restart/update)
-            val saved = rootUri ?: context.getSharedPreferences("devbox_files", android.content.Context.MODE_PRIVATE)
-                .getString("root_uri", null)
-            saved?.let {
-                rootUri = it
-                try { fm.fromTree(android.net.Uri.parse(it))?.let { dir -> load(dir) } } catch (_: Exception) {}
+            // Pehle rotation-wali position restore karo, warna saved root folder
+            val restored = currentUri?.let { u ->
+                try { fm.fromTree(android.net.Uri.parse(u))?.takeIf { it.exists() && it.isDirectory } }
+                catch (_: Exception) { null }
+            }
+            if (restored != null) {
+                pathStack.clear()
+                stackUris.forEach { u ->
+                    try { fm.fromTree(android.net.Uri.parse(u))?.takeIf { it.exists() && it.isDirectory }?.let { pathStack.add(it) } }
+                    catch (_: Exception) {}
+                }
+                load(restored)
+            } else {
+                // Restore from saved state, else from prefs (survives app restart/update)
+                val saved = rootUri ?: context.getSharedPreferences("devbox_files", android.content.Context.MODE_PRIVATE)
+                    .getString("root_uri", null)
+                saved?.let {
+                    rootUri = it
+                    try { fm.fromTree(android.net.Uri.parse(it))?.let { dir -> load(dir) } } catch (_: Exception) {}
+                }
             }
         }
     }

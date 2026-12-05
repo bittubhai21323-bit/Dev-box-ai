@@ -7,8 +7,6 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.media.AudioManager
 import android.net.Uri
-import android.os.Handler
-import android.os.Looper
 import android.provider.ContactsContract
 import android.telecom.TelecomManager
 import android.telephony.TelephonyManager
@@ -16,6 +14,8 @@ import androidx.core.content.ContextCompat
 import com.example.devboxai.NotificationHelper
 import com.example.devboxai.SettingsStore
 import com.example.devboxai.voice.TtsHelper
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 /**
  * Call aane par DevBox bolta hai: "Boss, Bihar se call aa raha hai"
@@ -47,50 +47,82 @@ class IncomingCallReceiver : BroadcastReceiver() {
             lastNumber = number
             lastTimeMs = now
 
-            val location = PhoneLocation.locationFor(number)
-            val name = contactName(context, number)
-
-            val spoken = if (name != null) {
-                "Boss, $name ka call aa raha hai, $location se"
-            } else {
-                "Boss, $location se call aa raha hai"
-            }
-            try {
-                TtsHelper(context).speak(spoken)
-            } catch (_: Exception) {}
-
-            try {
-                NotificationHelper.show(
-                    context,
-                    "📞 Call — $location",
-                    if (name != null) "$name ($number)" else number
-                )
-            } catch (_: Exception) {}
-
-            // Auto-answer (sirf jab Boss ne Settings/voice se ON kiya ho):
-            // call utha kar speaker ON karke greeting bolta hai.
-            try {
-                if (SettingsStore(context).autoAnswerCalls &&
-                    ContextCompat.checkSelfPermission(context, Manifest.permission.ANSWER_PHONE_CALLS)
-                        == PackageManager.PERMISSION_GRANTED
-                ) {
-                    val tm = context.getSystemService(TelecomManager::class.java)
-                    tm?.acceptRingingCall()
-                    val am = context.getSystemService(AudioManager::class.java)
-                    am?.mode = AudioManager.MODE_IN_CALL
-                    @Suppress("DEPRECATION")
-                    am?.isSpeakerphoneOn = true
-                    Handler(Looper.getMainLooper()).postDelayed({
-                        try {
-                            TtsHelper(context).speak(
-                                "Namaste, Boss abhi busy hain. Aap apna message bol dijiye."
-                            )
-                        } catch (_: Exception) {}
-                    }, 1500)
+            // Pehle TTS engine bana ke chhod diya jata tha: (1) har call par
+            // ek TextToSpeech leak, (2) onReceive khatm hote hi process mar
+            // sakta tha — awaaz aksar aati hi nahi thi, (3) contacts query
+            // main thread par hoti thi. Ab goAsync + background thread par
+            // sab hota hai aur bolna khatm hote hi engine shutdown ho jata hai.
+            val appContext = context.applicationContext
+            val pending = goAsync()
+            Thread {
+                try {
+                    announce(appContext, number)
+                } catch (_: Exception) {
+                    // SelfHeal philosophy: receiver kabhi crash na kare
+                } finally {
+                    pending.finish()
                 }
-            } catch (_: Exception) {}
+            }.start()
         } catch (_: Exception) {
             // SelfHeal philosophy: receiver kabhi crash na kare
+        }
+    }
+
+    private fun announce(context: Context, number: String) {
+        val location = PhoneLocation.locationFor(number)
+        val name = contactName(context, number)
+
+        val spoken = if (name != null) {
+            "Boss, $name ka call aa raha hai, $location se"
+        } else {
+            "Boss, $location se call aa raha hai"
+        }
+
+        try {
+            NotificationHelper.show(
+                context,
+                "📞 Call — $location",
+                if (name != null) "$name ($number)" else number
+            )
+        } catch (_: Exception) {}
+
+        val tts = TtsHelper(context)
+        val done = CountDownLatch(1)
+        tts.onSpeechDone = { done.countDown() }
+        try { tts.speak(spoken) } catch (_: Exception) { done.countDown() }
+
+        // Auto-answer (sirf jab Boss ne Settings/voice se ON kiya ho):
+        // call utha kar speaker ON karke greeting bolta hai.
+        var autoAnswered = false
+        try {
+            if (SettingsStore(context).autoAnswerCalls &&
+                ContextCompat.checkSelfPermission(context, Manifest.permission.ANSWER_PHONE_CALLS)
+                    == PackageManager.PERMISSION_GRANTED
+            ) {
+                val tm = context.getSystemService(TelecomManager::class.java)
+                tm?.acceptRingingCall()
+                val am = context.getSystemService(AudioManager::class.java)
+                // Audio mode system khud sambhalta hai — haath se MODE_IN_CALL
+                // set karna routing bigaad sakta tha, isliye hata diya.
+                @Suppress("DEPRECATION")
+                am?.isSpeakerphoneOn = true
+                autoAnswered = true
+            }
+        } catch (_: Exception) {}
+
+        // Announcement khatm hone ka intezaar (max 8s), phir engine band
+        try { done.await(8, TimeUnit.SECONDS) } catch (_: Exception) {}
+        tts.shutdown()
+
+        if (autoAnswered) {
+            val greetTts = TtsHelper(context)
+            val greetDone = CountDownLatch(1)
+            greetTts.onSpeechDone = { greetDone.countDown() }
+            try {
+                greetTts.speak("Namaste, Boss abhi busy hain. Aap apna message bol dijiye.")
+            } catch (_: Exception) { greetDone.countDown() }
+            try { greetDone.await(8, TimeUnit.SECONDS) } catch (_: Exception) {}
+            greetTts.shutdown()
         }
     }
 

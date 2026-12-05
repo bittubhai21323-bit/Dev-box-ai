@@ -107,6 +107,8 @@ class ApkModder(private val context: Context) {
         val rel = safeRel(relativePath)?.takeIf { it.isNotBlank() } ?: return@withContext null
         val r = TermuxHelper.runAndWait(context, "base64 ${TermuxHelper.shQuote("$DECODED_DIR/$rel")} 2>/dev/null")
         if (r == null || r.exit != 0) return@withContext null
+        // Bahut badi file ko decode karke dusri copy memory me mat banao
+        if (r.stdout.length > 3_000_000) return@withContext null
         try {
             android.util.Base64.decode(r.stdout.filter { !it.isWhitespace() }, android.util.Base64.DEFAULT).toString(Charsets.UTF_8)
         } catch (_: Exception) { null }
@@ -115,7 +117,7 @@ class ApkModder(private val context: Context) {
     suspend fun writeFileText(relativePath: String, content: String): Boolean = withContext(Dispatchers.IO) {
         val rel = safeRel(relativePath)?.takeIf { it.isNotBlank() } ?: return@withContext false
         val b64 = android.util.Base64.encodeToString(content.toByteArray(Charsets.UTF_8), android.util.Base64.NO_WRAP)
-        val r = TermuxHelper.runAndWait(context, "echo '$b64' | base64 -d > ${TermuxHelper.shQuote("$DECODED_DIR/$rel")} && echo OK")
+        val r = TermuxHelper.runAndWait(context, "printf '%s' '$b64' | base64 -d > ${TermuxHelper.shQuote("$DECODED_DIR/$rel")} && echo OK")
         r?.stdout?.contains("OK") == true
     }
 

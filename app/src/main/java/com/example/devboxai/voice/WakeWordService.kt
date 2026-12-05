@@ -56,6 +56,10 @@ class WakeWordService : Service() {
     private var consecutiveErrors = 0
     @Volatile private var lastActivityMs = SystemClock.elapsedRealtime()
     @Volatile private var lastCommandActivityMs = SystemClock.elapsedRealtime()
+    // restart() ke postDelayed ek ke upar ek jama ho jate the — har nayi
+    // restart purani pending wali ko bekaar kar de, warna kai startListening
+    // ek saath chal ke ERROR_RECOGNIZER_BUSY dete the.
+    @Volatile private var restartGen = 0
 
     /** Safety: if a command/chat flow stalls, resume wake listening. */
     private val safetyCheck = object : Runnable {
@@ -123,8 +127,10 @@ class WakeWordService : Service() {
             lastActivityMs = SystemClock.elapsedRealtime()
             if (wakePaused) return
             consecutiveErrors = 0
+            // RESULTS_RECOGNITION me alag-alag anumaan (hypotheses) hote hain —
+            // sabko jodna garbled text banata tha; pehla (sabse pakka) lo.
             val text = r?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                ?.joinToString(" ")?.lowercase().orEmpty()
+                ?.firstOrNull()?.lowercase().orEmpty()
 
             if (keywords.any { text.contains(it) }) {
                 onWakeDetected(text)
@@ -153,14 +159,19 @@ class WakeWordService : Service() {
         override fun onBeginningOfSpeech() {
             lastActivityMs = SystemClock.elapsedRealtime()
         }
-        override fun onRmsChanged(v: Float) {}
+        override fun onRmsChanged(v: Float) {
+            // Lambi baat-cheet me sirf RMS callback aata hai — watchdog ko
+            // "zinda hai" ka signal yahin se mile, warna wo beech me recognizer
+            // rebuild kar deta tha.
+            lastActivityMs = SystemClock.elapsedRealtime()
+        }
         override fun onBufferReceived(b: ByteArray?) {}
         override fun onEndOfSpeech() {}
         override fun onPartialResults(p: Bundle?) {
             lastActivityMs = SystemClock.elapsedRealtime()
             if (wakePaused) return
             val text = p?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                ?.joinToString(" ")?.lowercase()?.trim().orEmpty()
+                ?.firstOrNull()?.lowercase()?.trim().orEmpty()
             // Fast path: bare wake word heard — respond now, don't wait for
             // the final result. If more words follow the keyword, onResults
             // handles the full one-breath command instead.
@@ -202,6 +213,8 @@ class WakeWordService : Service() {
 
     /** Continuous voice chat until Boss says "bas" or stops speaking. */
     private fun startChat() {
+        // Service band ho chuki ho to mare hue context par chat shuru mat karo
+        if (!listening) return
         manager.listenAndChat(
             onHistory = { c, res, lang ->
                 lastCommandActivityMs = SystemClock.elapsedRealtime()
@@ -228,10 +241,10 @@ class WakeWordService : Service() {
         return t.trim().trim(',', ' ').trim()
     }
 
-    /** Poll until TTS finishes (max ~6s), then start the voice chat. */
+    /** Poll until TTS finishes (max ~15s), then start the voice chat. */
     private fun waitForTtsThenListen(tries: Int) {
-        if (!wakePaused) return
-        if (MicCoordinator.ttsSpeaking && tries < 20) {
+        if (!listening || !wakePaused) return
+        if (MicCoordinator.ttsSpeaking && tries < 50) {
             handler.postDelayed({ waitForTtsThenListen(tries + 1) }, 300)
             return
         }
@@ -259,8 +272,11 @@ class WakeWordService : Service() {
                 putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
             }
             recognizer?.cancel()
-            // cancel() is async — give it a moment before starting again
+            // cancel() is async — give it a moment before starting again.
+            // Generation check: beech me nayi restart aayi ho to ye wali skip.
+            val gen = ++restartGen
             handler.postDelayed({
+                if (gen != restartGen) return@postDelayed
                 if (!listening || wakePaused) return@postDelayed
                 if (!MicCoordinator.wakeShouldListen()) return@postDelayed
                 try {
@@ -271,34 +287,60 @@ class WakeWordService : Service() {
         } catch (_: Exception) {}
     }
 
-    override fun onCreate() {
-        super.onCreate()
-        manager = VoiceCommandManager(this)
-        NotificationHelper.createChannel(this)
-        val notif: Notification = Notification.Builder(this, NotificationHelper.CHANNEL)
-            .setSmallIcon(android.R.drawable.ic_btn_speak_now)
-            .setContentTitle("DevBox is listening")
-            .setContentText("Say \"Hey DevBox\" — I'll reply in your language")
-            .setOngoing(true).build()
-        try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                startForeground(200, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
-            } else {
-                startForeground(200, notif)
-            }
-        } catch (_: Exception) {
-            // Mic-type FGS can throw if RECORD_AUDIO is not granted yet — fall back
-            try { startForeground(200, notif) } catch (_: Exception) {}
-        }
-
-        // React instantly when the chat mic takes/releases the microphone
-        MicCoordinator.onWakePauseChanged = {
+    // MicCoordinator ka callback TTS binder thread se bhi aa sakta hai —
+    // SpeechRecognizer ke methods sirf main thread par safe hain, isliye
+    // hamesha handler par post karo. Field me rakha hai taaki onDestroy
+    // me sirf apna hi callback hataya jaye (nayi instance ka nahi).
+    private val wakePauseCallback: () -> Unit = {
+        handler.post {
+            if (!listening) return@post
             if (MicCoordinator.wakeShouldListen()) {
                 restart()
             } else {
                 try { recognizer?.cancel() } catch (_: Exception) {}
             }
         }
+    }
+
+    private fun goForeground(): Boolean {
+        NotificationHelper.createChannel(this)
+        val notif: Notification = Notification.Builder(this, NotificationHelper.CHANNEL)
+            .setSmallIcon(android.R.drawable.ic_btn_speak_now)
+            .setContentTitle("DevBox is listening")
+            .setContentText("Say \"Hey DevBox\" — I'll reply in your language")
+            .setOngoing(true).build()
+        return try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                startForeground(200, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
+            } else {
+                startForeground(200, notif)
+            }
+            true
+        } catch (_: Exception) {
+            // Mic-type FGS can throw if RECORD_AUDIO is not granted yet — fall back
+            try {
+                startForeground(200, notif)
+                true
+            } catch (_: Exception) {
+                false
+            }
+        }
+    }
+
+    override fun onCreate() {
+        super.onCreate()
+        manager = VoiceCommandManager(this)
+        if (!goForeground()) {
+            // startForegroundService ke baad startForeground na ho paya to
+            // Android ANR/crash deta hai — khud band ho jao, permission milne
+            // par MainActivity dobara start kar degi.
+            listening = false
+            stopSelf()
+            return
+        }
+
+        // React instantly when the chat mic takes/releases the microphone
+        MicCoordinator.onWakePauseChanged = wakePauseCallback
 
         // Pause recognition while media plays (YouTube sound fix, 2026-12-01)
         try {
@@ -314,36 +356,58 @@ class WakeWordService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        // Har startForegroundService call ke baad system startForeground ki
+        // ummeed rakhta hai — pehle se foreground ho to bhi dobara bula lena
+        // safe hai aur "did not call startForeground" ANR se bachata hai.
+        goForeground()
         // If the system restarted us, make sure listening is actually running
         if (listening && !wakePaused) restart()
         return START_STICKY
     }
 
     override fun onTaskRemoved(rootIntent: Intent?) {
-        // Boss swiped the app away — bring the silent background mic right back
+        // Boss swiped the app away — bring the silent background mic right back.
+        // Android 12+ par background se plain startService FGS nahi utha sakta;
+        // getForegroundService + exact alarm hi chalta hai (exact alarm FGS
+        // background-start exemption me aata hai).
         try {
             val restartIntent = Intent(applicationContext, WakeWordService::class.java)
-            val pi = PendingIntent.getService(
-                applicationContext, 201, restartIntent,
-                PendingIntent.FLAG_ONE_SHOT or PendingIntent.FLAG_IMMUTABLE
-            )
+            val pi = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                PendingIntent.getForegroundService(
+                    applicationContext, 201, restartIntent,
+                    PendingIntent.FLAG_ONE_SHOT or PendingIntent.FLAG_IMMUTABLE
+                )
+            } else {
+                PendingIntent.getService(
+                    applicationContext, 201, restartIntent,
+                    PendingIntent.FLAG_ONE_SHOT or PendingIntent.FLAG_IMMUTABLE
+                )
+            }
             val am = getSystemService(Context.ALARM_SERVICE) as? AlarmManager
-            am?.set(
-                AlarmManager.ELAPSED_REALTIME_WAKEUP,
-                SystemClock.elapsedRealtime() + 1000, pi
-            )
+            val at = SystemClock.elapsedRealtime() + 1000
+            try {
+                am?.setExactAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, at, pi)
+            } catch (_: SecurityException) {
+                am?.setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, at, pi)
+            }
         } catch (_: Exception) {}
         super.onTaskRemoved(rootIntent)
     }
 
     override fun onDestroy() {
         listening = false
-        handler.removeCallbacks(watchdog)
-        handler.removeCallbacks(safetyCheck)
+        // Saare pending handler kaam (restart, TTS-wait, error retry) band —
+        // warna mare hue service par recognizer/manager chal padta tha.
+        handler.removeCallbacksAndMessages(null)
         try { audioManager?.unregisterAudioPlaybackCallback(playbackCallback) } catch (_: Exception) {}
         MicCoordinator.mediaPlaying = false
-        MicCoordinator.onWakePauseChanged = null
-        recognizer?.destroy()
+        // Sirf apna callback hatao — nayi instance pehle hi register kar
+        // chuki ho to uska callback mat udao.
+        if (MicCoordinator.onWakePauseChanged === wakePauseCallback) {
+            MicCoordinator.onWakePauseChanged = null
+        }
+        try { recognizer?.destroy() } catch (_: Exception) {}
+        recognizer = null
         if (this::manager.isInitialized) manager.shutdown()
         super.onDestroy()
     }

@@ -10,9 +10,14 @@ object RootProcessManager {
     private val PKG_REGEX = Regex("^[a-zA-Z][a-zA-Z0-9_]*(\\.[a-zA-Z][a-zA-Z0-9_]*)+$")
     private fun validPkg(pkg: String): Boolean = PKG_REGEX.matches(pkg.trim())
 
+    /** UI ke liye wahi check — package field se shell me kuch na ghuse. */
+    fun isValidPackage(pkg: String): Boolean = validPkg(pkg)
+
     /** Runs a root command via Termux and returns the real result for the UI. */
     suspend fun runRoot(context: Context, cmd: String, okText: String): String {
-        val r = TermuxHelper.runAndWait(context, "su -c '$cmd' 2>&1; echo EXIT:\$?")
+        // shQuote zaroori hai: cmd me ' ho to su -c '...' toot kar bahar
+        // ka shell command ban jata tha
+        val r = TermuxHelper.runAndWait(context, "su -c ${TermuxHelper.shQuote(cmd)} 2>&1; echo EXIT:\$?")
             ?: return "Termux se jawab nahi aaya. ${TermuxHelper.lastError ?: ""} — Termux permission aur allow-external-apps check karo"
         val out = r.stdout + r.stderr
         return when {
@@ -45,6 +50,7 @@ object RootProcessManager {
         if (!validPkg(pkg)) false else TermuxHelper.run(context, "su -c 'renice -10 -p \$(pidof $pkg) 2>/dev/null'")
     fun limitCpu(context: Context, pkg: String, cores: Int): Boolean {
         if (!validPkg(pkg)) return false
+        if (cores !in 1..8) return false
         val mask = (1 shl cores) - 1
         val hex = Integer.toHexString(mask)
         return TermuxHelper.run(context,

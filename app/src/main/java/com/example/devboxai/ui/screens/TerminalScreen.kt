@@ -103,16 +103,19 @@ fun TerminalScreen() {
         lines = lines + TermLine(text, isCommand)
     }
 
-    fun runCommand(raw: String) {
+    // true = command accept hua (caller input saaf kar sakta hai).
+    // Pehle busy hone par bhi caller input saaf kar deta tha — type kiya
+    // command gayab ho jata tha.
+    fun runCommand(raw: String): Boolean {
         val cmd = raw.trim()
-        if (cmd.isBlank() || busy) return
+        if (cmd.isBlank() || busy) return false
         history = listOf(cmd) + history
         historyIndex = -1
         append("┌──(${hostName()})-[${dirName()}]", isCommand = true)
         append("└─$ $cmd", isCommand = true)
 
         when {
-            cmd == "clear" -> { lines = emptyList(); return }
+            cmd == "clear" -> { lines = emptyList(); return true }
             cmd == "help" -> {
                 append(
                     """
@@ -126,10 +129,11 @@ fun TerminalScreen() {
                     python, git, nmap jaise poore Linux tools chalenge.
                     """.trimIndent()
                 )
-                return
+                return true
             }
-            cmd == "exit" -> { append("logout (terminal band karne ke liye back dabao)"); return }
-            cmd.startsWith("cd") && !useTermux -> {
+            cmd == "exit" -> { append("logout (terminal band karne ke liye back dabao)"); return true }
+            // "cdxyz" jaisa command cd na bane — sirf "cd" ya "cd <folder>"
+            (cmd == "cd" || cmd.startsWith("cd ")) && !useTermux -> {
                 val target = cmd.removePrefix("cd").trim()
                 val newDir = when {
                     target.isBlank() || target == "~" -> context.filesDir
@@ -139,9 +143,9 @@ fun TerminalScreen() {
                 }
                 if (newDir.isDirectory) workDirPath = newDir.absolutePath
                 else append("cd: no such directory: $target")
-                return
+                return true
             }
-            cmd.startsWith("cd") && useTermux -> {
+            (cmd == "cd" || cmd.startsWith("cd ")) && useTermux -> {
                 val target = cmd.removePrefix("cd").trim().ifBlank { "~" }
                 busy = true
                 scope.launch {
@@ -157,7 +161,7 @@ fun TerminalScreen() {
                         busy = false
                     }
                 }
-                return
+                return true
             }
         }
 
@@ -185,6 +189,7 @@ fun TerminalScreen() {
                 busy = false
             }
         }
+        return true
     }
 
     LaunchedEffect(lines.size, busy) {
@@ -258,7 +263,7 @@ fun TerminalScreen() {
                         cursorBrush = SolidColor(TermGreen),
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                         keyboardActions = KeyboardActions(onDone = {
-                            runCommand(input); input = ""
+                            if (runCommand(input)) input = ""
                         })
                     )
                 }
@@ -324,7 +329,7 @@ fun TerminalScreen() {
             Text(
                 "⏎",
                 color = TermGreen, fontFamily = FontFamily.Monospace, fontSize = 14.sp,
-                modifier = Modifier.clickable { runCommand(input); input = "" }
+                modifier = Modifier.clickable { if (runCommand(input)) input = "" }
                     .padding(horizontal = 10.dp, vertical = 6.dp)
             )
         }

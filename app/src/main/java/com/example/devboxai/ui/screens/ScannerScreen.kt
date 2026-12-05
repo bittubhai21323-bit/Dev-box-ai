@@ -110,7 +110,8 @@ private fun ScanToolsTab() {
     var ipOut by rememberSaveable { mutableStateOf("") }
     var dnsInput by rememberSaveable { mutableStateOf("") }
     var dnsOut by rememberSaveable { mutableStateOf("") }
-    var leakInput by rememberSaveable { mutableStateOf("") }
+    // Asli password bundle me plain nahi — sirf remember
+    var leakInput by remember { mutableStateOf("") }
     var leakOut by rememberSaveable { mutableStateOf("") }
     var numInput by rememberSaveable { mutableStateOf("") }
     var numOut by rememberSaveable { mutableStateOf("") }
@@ -309,6 +310,7 @@ private fun ScanToolsTab() {
                 OutlinedTextField(
                     value = leakInput, onValueChange = { leakInput = it },
                     label = { Text("Password") },
+                    visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
                     modifier = Modifier.fillMaxWidth(), singleLine = true
                 )
                 Button(onClick = {

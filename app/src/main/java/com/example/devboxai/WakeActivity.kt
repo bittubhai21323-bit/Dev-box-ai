@@ -15,6 +15,9 @@ import android.view.WindowManager
  * nahi khol sakta — ye Android ki security hai.
  */
 class WakeActivity : Activity() {
+    private val handler = Handler(Looper.getMainLooper())
+    private val finishRunnable = Runnable { finish() }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
@@ -36,6 +39,12 @@ class WakeActivity : Activity() {
                 km.requestDismissKeyguard(this, null)
             }
         } catch (_: Exception) {}
-        Handler(Looper.getMainLooper()).postDelayed({ finish() }, 800)
+        handler.postDelayed(finishRunnable, 800)
+    }
+
+    override fun onDestroy() {
+        // Pending finish() destroyed activity par na chale — callback hata do
+        handler.removeCallbacks(finishRunnable)
+        super.onDestroy()
     }
 }

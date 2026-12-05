@@ -53,7 +53,9 @@ private fun TasksTab(app: DevBoxApp, scope: CoroutineScope) {
     Column(Modifier.padding(12.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             OutlinedTextField(value = text, onValueChange = { text = it }, modifier = Modifier.weight(1f), placeholder = { Text("New task") })
-            IconButton(onClick = { if (text.isNotBlank()) scope.launch { app.db.taskDao().insert(DailyTask(title = text, date = today)); text = "" } }) {
+            // Date click ke time ki lo — app aadhi raat ke paar khula rahe to
+            // naya task kal ki date me na jaye
+            IconButton(onClick = { if (text.isNotBlank()) scope.launch { app.db.taskDao().insert(DailyTask(title = text, date = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date()))); text = "" } }) {
                 Icon(Icons.Default.Add, "Add")
             }
         }

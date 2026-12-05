@@ -4,13 +4,11 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.os.Build
 import android.util.Log
 import androidx.core.content.ContextCompat
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
-import kotlin.random.Random
+import java.util.concurrent.atomic.AtomicInteger
 
 object TermuxHelper {
 
@@ -22,8 +20,14 @@ object TermuxHelper {
     const val RUN_PERMISSION = "com.termux.permission.RUN_COMMAND"
 
     /** Last failure reason, so the UI can show WHY a command failed. */
-    var lastError: String? = null
+    @Volatile var lastError: String? = null
         private set
+
+    // Har command ko alag request id: pehle time-based id do commands ke
+    // liye takra sakta tha — PendingIntent overwrite hoke result galat
+    // command ko mil jata tha.
+    private val idCounter = AtomicInteger((System.currentTimeMillis() % 100_000).toInt())
+    private fun nextRequestId(): Int = idCounter.incrementAndGet()
 
     /** Shell ke liye single-quote escape: password/path me ' ya $ ho to command tootega nahi. */
     fun shQuote(s: String): String = "'" + s.replace("'", "'\\''") + "'"
@@ -41,17 +45,32 @@ object TermuxHelper {
         context.startActivity(intent); true
     } catch (_: Exception) { false }
 
+    // Background se plain startService Android 12+ par IllegalStateException
+    // deta hai — pehle wahi try karo (foreground flow pehle jaisa), fail ho
+    // to foreground service ke roop me start karo.
+    private fun startTermux(context: Context, intent: Intent) {
+        try {
+            context.startService(intent)
+        } catch (e: IllegalStateException) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                ContextCompat.startForegroundService(context, intent)
+            } else {
+                throw e
+            }
+        }
+    }
+
     fun run(context: Context, command: String): Boolean = try {
         val intent = baseIntent().apply {
             putExtra("com.termux.RUN_COMMAND_ARGUMENTS", arrayOf("-c", command))
         }
-        context.startService(intent); lastError = null; true
+        startTermux(context, intent); lastError = null; true
     } catch (e: Exception) { Log.e("TermuxHelper", "run", e); lastError = "${e.javaClass.simpleName}: ${e.message}"; false }
 
     fun runWithResult(
         context: Context,
         command: String,
-        requestId: Int = (System.currentTimeMillis() % 100_000).toInt()
+        requestId: Int = nextRequestId()
     ): Boolean = try {
         val pending = PendingIntent.getBroadcast(
             context, requestId,
@@ -64,7 +83,7 @@ object TermuxHelper {
             putExtra("com.termux.RUN_COMMAND_ARGUMENTS", arrayOf("-c", command))
             putExtra("com.termux.RUN_COMMAND_PENDING_INTENT", pending)
         }
-        context.startService(intent); lastError = null; true
+        startTermux(context, intent); lastError = null; true
     } catch (e: Exception) { Log.e("TermuxHelper", "runWithResult", e); lastError = "${e.javaClass.simpleName}: ${e.message}"; false }
 
     suspend fun runAndWait(
@@ -72,27 +91,28 @@ object TermuxHelper {
         command: String,
         timeoutMs: Long = 180_000
     ): TermuxResultBus.Result? {
-        val id = Random.nextInt(100_000, 900_000)
+        val id = nextRequestId()
         // Pehle collector dusre thread par ek plain var me result likhta tha
         // aur ye loop use padhta tha — bina volatile ke result kabhi dikhta
-        // hi nahi tha aur har command timeout tak atka rehta tha. Ab seedha
-        // Flow se pehla matching result lo.
-        val deferred = kotlinx.coroutines.CompletableDeferred<TermuxResultBus.Result>()
-        val collectorJob = CoroutineScope(Dispatchers.IO).launch {
-            TermuxResultBus.results.collect { r ->
-                if (r.requestId == id) deferred.complete(r)
-            }
+        // hi nahi tha aur har command timeout tak atka rehta tha. Uske baad
+        // Flow collector bhi command ke baad subscribe hota tha — tez result
+        // kho jata tha. Ab waiter command bhejne se PEHLE register hota hai,
+        // aur cancel/timeout par finally me saaf ho jata hai (leak nahi).
+        val deferred = TermuxResultBus.register(id)
+        try {
+            if (!runWithResult(context, command, id)) return null
+            return withTimeoutOrNull(timeoutMs) { deferred.await() }
+        } finally {
+            TermuxResultBus.unregister(id)
         }
-        if (!runWithResult(context, command, id)) {
-            collectorJob.cancel(); return null
-        }
-        val result = withTimeoutOrNull(timeoutMs) { deferred.await() }
-        collectorJob.cancel()
-        return result
     }
 
     fun installPackages(context: Context, packages: List<String>): Boolean {
-        val list = packages.joinToString(" ")
+        // Package naam seedha shell command me jate the — ajeeb characters
+        // wala naam command tod/injection kar sakta tha. Sirf sahi naam lo.
+        val safe = packages.filter { it.matches(Regex("""^[A-Za-z0-9][A-Za-z0-9._+\-]*$""")) }
+        if (safe.isEmpty()) return false
+        val list = safe.joinToString(" ")
         return run(context, "export DEBIAN_FRONTEND=noninteractive; yes | pkg update -y; pkg install -y $list")
     }
 

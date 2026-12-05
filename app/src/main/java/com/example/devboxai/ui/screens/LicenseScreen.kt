@@ -3,6 +3,7 @@ package com.example.devboxai.ui.screens
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -21,9 +22,11 @@ import kotlinx.coroutines.launch
 fun LicenseScreen(onLicensed: () -> Unit, onOpenFirebaseSetup: () -> Unit = {}) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var key by remember { mutableStateOf("") }
+    // Rotation par typed key/error gayab na ho — saveable rakho (busy nahi,
+    // warna rotation ke baad button hamesha disabled reh jayega).
+    var key by rememberSaveable { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
-    var error by remember { mutableStateOf("") }
+    var error by rememberSaveable { mutableStateOf("") }
 
     Column(
         modifier = Modifier.fillMaxSize().padding(24.dp),
@@ -48,11 +51,16 @@ fun LicenseScreen(onLicensed: () -> Unit, onOpenFirebaseSetup: () -> Unit = {}) 
             onClick = {
                 busy = true; error = ""
                 scope.launch {
-                    when (val r = LicenseManager.activate(context, key)) {
-                        is LicenseManager.Result.Licensed -> onLicensed()
-                        is LicenseManager.Result.Denied -> error = r.reason
+                    try {
+                        when (val r = LicenseManager.activate(context, key)) {
+                            is LicenseManager.Result.Licensed -> onLicensed()
+                            is LicenseManager.Result.Denied -> error = r.reason
+                        }
+                    } catch (e: Exception) {
+                        error = "Check fail ho gaya — dobara try karo"
+                    } finally {
+                        busy = false
                     }
-                    busy = false
                 }
             },
             enabled = !busy && key.isNotBlank(),

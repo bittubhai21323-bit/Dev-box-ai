@@ -4,6 +4,7 @@ import android.content.Context
 import android.util.Log
 import com.example.devboxai.DevBoxApp
 import com.google.firebase.firestore.FieldValue
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.tasks.await
 import java.io.File
@@ -25,7 +26,8 @@ object CloudSync {
         if (!FirebaseBootstrap.isRunning()) return "Firebase connect nahi hai — pehle Parse & Connect karo"
         val db = FirebaseInit.firestore ?: return "Firestore nahi mila"
         if (AdminAuth.currentUid == null) return "Admin sign-in nahi hai — pehle sign-up/sign-in karo"
-        val app = context.applicationContext as DevBoxApp
+        // Bug fix: cast try ke bahar tha — galat context par crash hota tha.
+        val app = context.applicationContext as? DevBoxApp ?: return "App context nahi mila"
         return try {
             val data = mapOf(
                 "tasks" to app.db.taskDao().all().first().map {
@@ -61,14 +63,16 @@ object CloudSync {
                     ref.putFile(android.net.Uri.fromFile(latest)).await()
                     fileMsg = " + backup file"
                 }
-            } catch (e: Exception) {
+            } catch (e: CancellationException) { throw e }
+              catch (e: Exception) {
                 Log.w(TAG, "Storage upload skip: ${e.message}")
             }
 
             context.getSharedPreferences("devbox_update", Context.MODE_PRIVATE)
                 .edit().putLong("last_cloud_sync", System.currentTimeMillis()).apply()
             "✓ Data server par save ho gaya$fileMsg"
-        } catch (e: Exception) {
+        } catch (e: CancellationException) { throw e }
+          catch (e: Exception) {
             Log.w(TAG, "sync fail", e)
             "✗ Server save fail: ${e.message}"
         }

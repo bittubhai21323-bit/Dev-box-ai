@@ -25,6 +25,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -38,7 +39,6 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
-import com.example.devboxai.firebase.FirebaseConfigStore
 import com.example.devboxai.ui.DevBoxBackground
 import com.example.devboxai.ui.screens.*
 import kotlinx.coroutines.launch
@@ -88,7 +88,9 @@ private fun Root() {
 
     val backStack by nav.currentBackStackEntryAsState()
     val current = backStack?.destination?.route
-    val selected = items.indexOfFirst { it.first == current }.coerceAtLeast(0)
+    // -1 = koi tab selected nahi (terminal/remote/firebase_setup drawer me nahi hain) —
+    // pehle coerceAtLeast(0) se un pages par bhi HUD highlighted dikhta tha.
+    val selected = items.indexOfFirst { it.first == current }
 
     // Bottom-nav style navigation: keep each tab's state saved so switching
     // pages does not restart the previous page from scratch.
@@ -102,31 +104,37 @@ private fun Root() {
 
     val permLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
-    ) {
+    ) { grants ->
         // Mic permission milte hi wake-word service phir se start karo —
         // pehle permission se pehle start hone par service foreground nahi
         // ban pati thi aur Android use maar deta tha (mic band lagta tha).
-        try {
-            context.startForegroundService(
-                Intent(context, com.example.devboxai.voice.WakeWordService::class.java)
-            )
-        } catch (_: Exception) {}
+        // Bina mic permission ke microphone-type FGS start karne se service
+        // SecurityException se marti hai, isliye sirf granted par start karo.
+        if (grants[Manifest.permission.RECORD_AUDIO] == true) {
+            try {
+                context.startForegroundService(
+                    Intent(context, com.example.devboxai.voice.WakeWordService::class.java)
+                )
+            } catch (_: Exception) {}
+        }
     }
 
     // License gate (Boss, 2026-12-05): bina sahi key ke app nahi khulega.
     // Boss (Firebase Admin login) hamesha andar; buyer ko key chahiye.
-    var licensed by remember {
-        mutableStateOf(com.example.devboxai.license.LicenseManager.quickLicensed(context))
-    }
-    var licenseChecked by remember { mutableStateOf(false) }
-    var showFirebaseSetup by remember { mutableStateOf(false) }
+    // quickLicensed() prefs padhta-likhta hai (effectiveNow anchor save karta
+    // hai) — composition ke andar side-effect na ho, isliye check LaunchedEffect
+    // me karo. rememberSaveable taaki rotation par loading flash na aaye.
+    var licensed by rememberSaveable { mutableStateOf(false) }
+    var licenseChecked by rememberSaveable { mutableStateOf(false) }
+    var showFirebaseSetup by rememberSaveable { mutableStateOf(false) }
     val licenseScope = rememberCoroutineScope()
     LaunchedEffect(Unit) {
-        if (!licensed) {
-            val r = com.example.devboxai.license.LicenseManager.verifySaved(context)
-            licensed = r is com.example.devboxai.license.LicenseManager.Result.Licensed
+        if (!licenseChecked) {
+            licensed = if (com.example.devboxai.license.LicenseManager.quickLicensed(context)) true
+            else com.example.devboxai.license.LicenseManager.verifySaved(context) is
+                com.example.devboxai.license.LicenseManager.Result.Licensed
+            licenseChecked = true
         }
-        licenseChecked = true
     }
     if (!licenseChecked) {
         // Check chalne tak app ki UI flash na ho — sirf loading dikhao
@@ -166,7 +174,7 @@ private fun Root() {
 
     // Purani version block (Boss, 2026-12-05): Remote Config me min_version_code
     // set ho to usse purani app nahi chalegi — naya update karna padega.
-    var updateRequired by remember { mutableStateOf(false) }
+    var updateRequired by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(Unit) {
         try {
             val rcm = com.example.devboxai.firebase.RemoteConfigManager()
@@ -200,11 +208,19 @@ private fun Root() {
                 Text("Naya Update Zaroori Hai", fontSize = 22.sp)
                 Spacer(Modifier.height(12.dp))
                 Text("DevBox ka naya version aa gaya hai. Purani version band kar di gayi hai — naya update install karo.")
+                Spacer(Modifier.height(20.dp))
+                // Bina button ke ye screen dead-end thi — user atka rehta tha.
+                Button(onClick = { (context as? android.app.Activity)?.finish() }) {
+                    Text("App band karo")
+                }
             }
         }
         return
     }
 
+    // Battery exemption sirf ek baar mango — pehle har app-open/rotation par
+    // Settings screen khul jati thi, mana karne wale user ke liye loop ban gaya tha.
+    var batteryAsked by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(Unit) {
         val perms = mutableListOf(
             Manifest.permission.RECORD_AUDIO,
@@ -216,18 +232,27 @@ private fun Root() {
             Manifest.permission.ACCESS_FINE_LOCATION
         )
         if (Build.VERSION.SDK_INT >= 33) perms.add(Manifest.permission.POST_NOTIFICATIONS)
-        permLauncher.launch(perms.toTypedArray())
+        // Sirf wahi permission mango jo abhi mili nahi hai — mili hui dobara
+        // mangne par bhi system dialog flicker karta tha.
+        val missing = perms.filter {
+            androidx.core.content.ContextCompat.checkSelfPermission(context, it) !=
+                android.content.pm.PackageManager.PERMISSION_GRANTED
+        }
+        if (missing.isNotEmpty()) permLauncher.launch(missing.toTypedArray())
         // Keep the background voice service alive: ask for battery-optimization exemption once
-        try {
-            val pm = context.getSystemService(android.content.Context.POWER_SERVICE) as android.os.PowerManager
-            if (!pm.isIgnoringBatteryOptimizations(context.packageName)) {
-                context.startActivity(
-                    Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS)
-                        .setData(android.net.Uri.parse("package:${context.packageName}"))
-                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                )
-            }
-        } catch (_: Exception) {}
+        if (!batteryAsked) {
+            batteryAsked = true
+            try {
+                val pm = context.getSystemService(android.content.Context.POWER_SERVICE) as android.os.PowerManager
+                if (!pm.isIgnoringBatteryOptimizations(context.packageName)) {
+                    context.startActivity(
+                        Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS)
+                            .setData(android.net.Uri.parse("package:${context.packageName}"))
+                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    )
+                }
+            } catch (_: Exception) {}
+        }
     }
 
     val drawerState = rememberDrawerState(DrawerValue.Closed)

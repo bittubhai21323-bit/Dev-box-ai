@@ -9,7 +9,10 @@ import kotlinx.coroutines.withContext
 
 class AppBlocker(private val context: Context, private val dao: BlockedAppDao) {
     suspend fun block(pkg: String, label: String, reason: String = "") = withContext(Dispatchers.IO) {
-        dao.insert(BlockedApp(packageName = pkg, appLabel = label, reason = reason))
+        // Khaali naam ya khud DevBox ko block karna bekaar hai (guardian
+        // khud ko kabhi block nahi karta) — galat entry mat banao
+        if (pkg.isBlank() || pkg == context.packageName) return@withContext
+        dao.insert(BlockedApp(packageName = pkg.trim(), appLabel = label, reason = reason))
     }
     suspend fun unblock(pkg: String) = withContext(Dispatchers.IO) { dao.deleteByPkg(pkg) }
     suspend fun installedApps(): List<AppInfo> = withContext(Dispatchers.IO) {

@@ -65,7 +65,11 @@ fun StudyScreen() {
     var unitOut by rememberSaveable { mutableStateOf("") }
 
     var timerLeft by rememberSaveable { mutableStateOf(25 * 60) }
-    var timerRunning by remember { mutableStateOf(false) }
+    // Rotation par timer ruk na jaye — running state bhi saveable rakho
+    var timerRunning by rememberSaveable { mutableStateOf(false) }
+    // Har baar naya TtsHelper banane se TTS engine leak hota tha — ek hi rakho
+    val timerTts = remember { TtsHelper(context) }
+    DisposableEffect(Unit) { onDispose { timerTts.shutdown() } }
     LaunchedEffect(timerRunning) {
         while (timerRunning && timerLeft > 0) {
             delay(1000)
@@ -73,7 +77,7 @@ fun StudyScreen() {
         }
         if (timerRunning && timerLeft == 0) {
             timerRunning = false
-            try { TtsHelper(context).speak("Boss, time ho gaya. Thoda break lo.") } catch (_: Exception) {}
+            try { timerTts.speak("Boss, time ho gaya. Thoda break lo.") } catch (_: Exception) {}
             try { NotificationHelper.show(context, "⏰ Padhai Timer", "25 minute ho gaye Boss, break lo!") } catch (_: Exception) {}
         }
     }
@@ -136,9 +140,12 @@ fun StudyScreen() {
                         onClick = {
                             scope.launch {
                                 aiBusy = true; aiOut = "AI likh raha hai…"
-                                aiOut = try { engine.askAiRaw(StudyTools.aiPrompt(aiType, aiInput)) }
-                                        catch (e: Exception) { "Error: ${e.message}" }
-                                aiBusy = false
+                                try {
+                                    aiOut = try { engine.askAiRaw(StudyTools.aiPrompt(aiType, aiInput)) }
+                                            catch (e: Exception) { "Error: ${e.message}" }
+                                } finally {
+                                    aiBusy = false
+                                }
                             }
                         },
                         enabled = !aiBusy

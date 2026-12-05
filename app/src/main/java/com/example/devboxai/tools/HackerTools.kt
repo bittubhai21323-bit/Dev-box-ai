@@ -39,7 +39,13 @@ object HackerTools {
 
     suspend fun ipLookup(ip: String): String = withContext(Dispatchers.IO) {
         try {
-            val text = httpGet("https://ipapi.co/${ip.trim()}/json/")
+            val cleanIp = ip.trim()
+            // IP seedha URL path me jata hai — "/" ya "?" wala input
+            // dusre API raste par le ja sakta tha, sirf IP hi jaane do
+            val isV4 = cleanIp.matches(Regex("^\\d{1,3}(\\.\\d{1,3}){3}$"))
+            val isV6 = cleanIp.contains(":") && cleanIp.all { it.isDigit() || it in 'a'..'f' || it in 'A'..'F' || it == ':' || it == '.' }
+            if (!isV4 && !isV6) return@withContext "IP nahi mila / galat IP hai"
+            val text = httpGet("https://ipapi.co/$cleanIp/json/")
             val j = JSONObject(text)
             if (j.has("error")) return@withContext "IP nahi mila / galat IP hai"
             buildString {
@@ -78,7 +84,7 @@ object HackerTools {
         if (pw.any { it.isUpperCase() }) score += 15 else tips.add("Bade akshar (A-Z) jodo")
         if (pw.any { it.isDigit() }) score += 15 else tips.add("Number (0-9) jodo")
         if (pw.any { !it.isLetterOrDigit() }) score += 20 else tips.add("Symbol (!@#$) jodo")
-        if (pw.lowercase() in listOf("123456", "password", "12345678", "qwerty", "111111", "123123", "abc123", "boss12345")) {
+        if (pw.lowercase() in listOf("123456", "password", "12345678", "qwerty", "111111", "123123", "abc123")) {
             score = 5; tips.add("Ye bahut common password hai, turant badlo!")
         }
         val level = when {
@@ -104,17 +110,17 @@ object HackerTools {
     // ---------- Hash ----------
     fun hash(text: String): String {
         fun digest(algo: String): String =
-            MessageDigest.getInstance(algo).digest(text.toByteArray())
+            MessageDigest.getInstance(algo).digest(text.toByteArray(Charsets.UTF_8))
                 .joinToString("") { "%02x".format(it) }
         return "MD5: ${digest("MD5")}\nSHA-1: ${digest("SHA-1")}\nSHA-256: ${digest("SHA-256")}"
     }
 
     // ---------- Base64 ----------
     fun base64Encode(text: String): String =
-        android.util.Base64.encodeToString(text.toByteArray(), android.util.Base64.NO_WRAP)
+        android.util.Base64.encodeToString(text.toByteArray(Charsets.UTF_8), android.util.Base64.NO_WRAP)
 
     fun base64Decode(text: String): String = try {
-        String(android.util.Base64.decode(text.trim(), android.util.Base64.NO_WRAP))
+        String(android.util.Base64.decode(text.trim(), android.util.Base64.NO_WRAP), Charsets.UTF_8)
     } catch (e: Exception) {
         "Decode nahi hua — galat Base64 hai"
     }
@@ -122,7 +128,10 @@ object HackerTools {
     // ---------- DNS ----------
     suspend fun dnsLookup(host: String): String = withContext(Dispatchers.IO) {
         try {
-            val clean = host.trim().removePrefix("https://").removePrefix("http://").substringBefore("/")
+            val raw = host.trim().removePrefix("https://").removePrefix("http://").substringBefore("/")
+            val clean = if (raw.count { it == ':' } == 1) raw.substringBefore(":") else raw
+            // Khaali host par getAllByName localhost de deta hai — galat jawab
+            if (clean.isBlank()) return@withContext "Error: hostname likho (jaise google.com)"
             val addrs = InetAddress.getAllByName(clean)
             if (addrs.isEmpty()) "Koi record nahi mila"
             else addrs.joinToString("\n") { it.hostAddress ?: "" }
@@ -133,6 +142,7 @@ object HackerTools {
 
     // ---------- Port Check (sirf apne network/devices ke liye) ----------
     suspend fun portCheck(host: String, port: Int): String = withContext(Dispatchers.IO) {
+        if (host.isBlank() || port !in 1..65535) return@withContext "❌ Host/port galat hai (port 1-65535 rakho)"
         try {
             Socket().use { s ->
                 s.connect(InetSocketAddress(host.trim(), port), 3000)
@@ -259,7 +269,7 @@ object HackerTools {
     suspend fun passwordLeakCheck(pw: String): String = withContext(Dispatchers.IO) {
         try {
             if (pw.isEmpty()) return@withContext "Password likho pehle"
-            val sha1 = MessageDigest.getInstance("SHA-1").digest(pw.toByteArray())
+            val sha1 = MessageDigest.getInstance("SHA-1").digest(pw.toByteArray(Charsets.UTF_8))
                 .joinToString("") { "%02X".format(it) }
             val prefix = sha1.substring(0, 5)
             val suffix = sha1.substring(5)
@@ -301,8 +311,9 @@ object HackerTools {
 
     // ---------- App Permission Audit ----------
     @SuppressLint("QueryPermissionsNeeded")
-    fun appPermissionAudit(context: Context): String {
-        return try {
+    suspend fun appPermissionAudit(context: Context): String = withContext(Dispatchers.IO) {
+        // Saare apps ki list lena bhaari kaam hai — Main thread par ANR hota tha
+        try {
             val pm = context.packageManager
             val pkgs = pm.getInstalledPackages(android.content.pm.PackageManager.GET_PERMISSIONS)
             val risky = mapOf(

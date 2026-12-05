@@ -64,8 +64,16 @@ class DevBoxApp : Application() {
 
         // Voice assistant runs in the background: start the wake-word service
         // automatically on every app launch (no separate Control section).
+        // RECORD_AUDIO permission bina mic-type FGS foreground ban hi nahi
+        // sakta (Android 14+ par SecurityException) — permission milne par
+        // MainActivity dobara start kar deti hai, isliye yahan check karke
+        // hi start karo.
         try {
-            startForegroundService(Intent(this, WakeWordService::class.java))
+            if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) ==
+                android.content.pm.PackageManager.PERMISSION_GRANTED
+            ) {
+                startForegroundService(Intent(this, WakeWordService::class.java))
+            }
         } catch (e: Exception) {
             Log.w("DevBoxApp", "WakeWordService start failed", e)
         }

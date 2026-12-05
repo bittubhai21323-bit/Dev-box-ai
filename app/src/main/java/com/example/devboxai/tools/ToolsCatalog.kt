@@ -6,10 +6,13 @@ data class CliTool(
 )
 
 object ToolsCatalog {
+    // NOTE: "bind-utils" hata diya — wo Fedora/RHEL ka naam hai, Termux me
+    // nahi milta aur ek galat package poora `pkg install` fail kar deta tha.
+    // dig/host Termux ke "dnsutils" se hi aate hain (list me hai).
     val installList: List<String> = listOf(
         "nmap", "whois", "dnsutils", "traceroute", "netcat-openbsd", "curl", "wget", "sqlmap",
         "john", "ffuf", "gobuster", "git", "python", "nodejs", "tcpdump", "tshark",
-        "file", "tree", "bind-utils", "apktool", "apksigner", "zipalign", "aapt", "openssl"
+        "file", "tree", "apktool", "apksigner", "zipalign", "aapt", "openssl"
     )
 
     val tools: List<CliTool> = listOf(

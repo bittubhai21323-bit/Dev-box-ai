@@ -44,8 +44,10 @@ class PhoneController(private val context: Context) {
                 is PhoneIntent.OpenUrl -> openUrl(intent.url)
                 PhoneIntent.ReadScreen -> readScreen()
                 is PhoneIntent.Repeat -> {
-                    repeat(intent.times) { execute(intent.intent) }
-                    "Repeated ${intent.times}×"
+                    // "repeat 100000 home" jaisi awaaz par loop phans jata tha
+                    val times = intent.times.coerceIn(1, 20)
+                    repeat(times) { execute(intent.intent) }
+                    "Repeated $times×"
                 }
                 PhoneIntent.Unknown -> "Command samajh nahi aaya"
             }
@@ -55,8 +57,12 @@ class PhoneController(private val context: Context) {
         }
     }
 
-    private fun openApp(name: String): String {
-        val pkg = findPackage(name) ?: return "App nahi mila: $name"
+    private suspend fun openApp(name: String): String {
+        // PackageManager query + saare apps ke label main thread par
+        // ANR/jank dete the — background par karo.
+        val pkg = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+            findPackage(name)
+        } ?: return "App nahi mila: $name"
         val intent = context.packageManager.getLaunchIntentForPackage(pkg)
             ?: return "$pkg launchable nahi hai"
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -120,7 +126,11 @@ class PhoneController(private val context: Context) {
     private fun click(text: String): String {
         val svc = DevAccessibilityService.instance ?: return accessibilityOff()
         val node = svc.findText(text) ?: return "Text nahi mila: $text"
-        return if (svc.clickNode(node)) "Clicked $text" else "Click failed"
+        return try {
+            if (svc.clickNode(node)) "Clicked $text" else "Click failed"
+        } finally {
+            try { node.recycle() } catch (_: Exception) {}
+        }
     }
 
     private suspend fun type(text: String): String {
@@ -139,9 +149,13 @@ class PhoneController(private val context: Context) {
         return if (down) "Scrolled down" else "Scrolled up"
     }
 
-    private fun readScreen(): String {
+    private suspend fun readScreen(): String {
         val svc = DevAccessibilityService.instance ?: return accessibilityOff()
-        return svc.readScreenText().take(800).ifBlank { "Screen empty" }
+        // Poora node tree ghumna main thread par mehenga padta tha
+        val text = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+            svc.readScreenText()
+        }
+        return text.take(800).ifBlank { "Screen empty" }
     }
 
     private fun accessibilityOff() =
@@ -202,10 +216,12 @@ class PhoneController(private val context: Context) {
         return "Dialing $clean"
     }
 
-    private fun callContact(name: String): String {
+    private suspend fun callContact(name: String): String {
         if (name.matches(Regex("""[\d+\- ]+"""))) return dial(name)
-        val number = findContactNumber(name)
-            ?: return "Contact nahi mila: $name"
+        // Contacts query main thread par block karti thi
+        val number = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+            findContactNumber(name)
+        } ?: return "Contact nahi mila: $name"
         val clean = number.replace(Regex("[^+\\d]"), "")
         val canCall = context.checkSelfPermission(android.Manifest.permission.CALL_PHONE) ==
             android.content.pm.PackageManager.PERMISSION_GRANTED
