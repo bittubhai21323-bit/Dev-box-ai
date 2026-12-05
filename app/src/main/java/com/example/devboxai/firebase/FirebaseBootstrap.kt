@@ -46,12 +46,35 @@ object FirebaseBootstrap {
                 .apply { if (creds.databaseUrl.isNotBlank()) setDatabaseUrl(creds.databaseUrl) }
                 .build()
             FirebaseApp.initializeApp(context, options)
+            installAppCheck()
             initialized = true
             Log.i(TAG, "Firebase initialized ✓ project=${creds.projectId}")
             true
         } catch (e: Exception) {
             Log.e(TAG, "Firebase init failed", e)
             initialized = false; false
+        }
+    }
+
+    /**
+     * App Check (Boss 2026-12-05: "Koi bot bhi hit na kar paye").
+     * Asli app Play Integrity se apni pehchan server ko deti hai; debug
+     * builds me debug provider. Console me enforcement ON hone par bina
+     * valid token wale (fake/bot) clients Firestore/Auth ko hit nahi
+     * kar payenge. Abhi monitor mode — enforcement Boss test ke baad on karega.
+     */
+    private fun installAppCheck() {
+        try {
+            val appCheck = com.google.firebase.appcheck.FirebaseAppCheck.getInstance()
+            val provider = if (com.example.devboxai.BuildConfig.DEBUG) {
+                com.google.firebase.appcheck.debug.DebugAppCheckProviderFactory.getInstance()
+            } else {
+                com.google.firebase.appcheck.playintegrity.PlayIntegrityAppCheckProviderFactory.getInstance()
+            }
+            appCheck.installAppCheckProviderFactory(provider)
+            Log.i(TAG, "App Check installed ✓")
+        } catch (e: Exception) {
+            Log.e(TAG, "App Check install failed", e)
         }
     }
 
