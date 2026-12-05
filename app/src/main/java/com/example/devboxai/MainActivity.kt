@@ -77,6 +77,7 @@ private fun Root() {
             Triple("termux",       "CLI",     Icons.Default.Terminal),
             Triple("apk",          "APK",     Icons.Default.Android),
             Triple("soedit",       ".so",     Icons.Default.Code),
+            Triple("datview",      ".dat",    Icons.Default.Description),
             Triple("selfheal",     "Heal",    Icons.Default.BuildCircle),
             Triple("settings",     "Set",     Icons.Default.Settings)
         )
@@ -267,6 +268,7 @@ private fun Root() {
             composable("termux")       { TermuxToolsScreen() }
             composable("apk")          { ApkModderScreen() }
             composable("soedit")       { com.example.devboxai.ui.screens.SoEditorScreen() }
+            composable("datview")      { com.example.devboxai.ui.screens.DatViewerScreen() }
             composable("selfheal")     { SelfHealScreen() }
             composable("settings")     { SettingsScreen() }
             composable("remote") {
