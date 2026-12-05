@@ -40,7 +40,16 @@ android {
         versionName = "23.0"
     }
     buildTypes {
-        release { isMinifyEnabled = false }
+        release {
+            // R8 ON (Boss, 2026-12-05): code obfuscate hoga taaki APK khol ke
+            // license gate hatana mushkil ho jaye.
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro"
+            )
+        }
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
