@@ -62,6 +62,35 @@ object LicenseManager {
         data class Denied(val reason: String) : Result()
     }
 
+    /**
+     * App ki apni signing certificate ka SHA-256 (Boss 2026-12-05:
+     * "Dusre ya modified APK ko server khud block kar de").
+     * Server par `devbox_app_config/app` doc me `certSha256` field me asli
+     * app ka hash rakha jata hai. Modified/re-signed APK ka hash alag hoga
+     * → server verify par hi block. Doc/field na ho to allow (Boss lock na ho).
+     */
+    fun ownCertSha256(context: Context): String? {
+        return try {
+            val pm = context.packageManager
+            val info = if (android.os.Build.VERSION.SDK_INT >= 28) {
+                pm.getPackageInfo(context.packageName, android.content.pm.PackageManager.GET_SIGNING_CERTIFICATES)
+            } else {
+                @Suppress("DEPRECATION")
+                pm.getPackageInfo(context.packageName, android.content.pm.PackageManager.GET_SIGNATURES)
+            }
+            val sigs = if (android.os.Build.VERSION.SDK_INT >= 28) {
+                info.signingInfo?.apkContentsSigners
+            } else {
+                @Suppress("DEPRECATION") info.signatures
+            }
+            val first = sigs?.firstOrNull() ?: return null
+            val bytes = MessageDigest.getInstance("SHA-256").digest(first.toByteArray())
+            bytes.joinToString("") { "%02x".format(it) }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
     fun sha256(text: String): String {
         val bytes = MessageDigest.getInstance("SHA-256").digest(text.trim().uppercase().toByteArray())
         return bytes.joinToString("") { "%02x".format(it) }
@@ -117,6 +146,20 @@ object LicenseManager {
         }
         val db = FirebaseInit.firestore
             ?: return Result.Denied("Server se connect nahi ho paya — internet/Firebase check karo")
+        // Modified APK block (Boss 2026-12-05): server par rakhe asli
+        // signature hash se match na ho to app yahi ruk jayegi.
+        try {
+            val cfg = db.collection("devbox_app_config").document("app").get().await()
+            val allowed = cfg.getString("certSha256")?.trim()?.lowercase()
+            if (!allowed.isNullOrBlank()) {
+                val mine = ownCertSha256(context)?.lowercase()
+                if (mine != null && mine != allowed) {
+                    return Result.Denied("Ye app modified hai — asli DevBox AI website se lo")
+                }
+            }
+        } catch (_: Exception) {
+            // Config na mile to block nahi — Boss ka app kabhi lock na ho
+        }
         return try {
             val docId = sha256(key)
             val snap = db.collection(COLL_LICENSES).document(docId).get().await()

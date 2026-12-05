@@ -85,6 +85,10 @@ fun SettingsScreen() {
         val scope = rememberCoroutineScope()
         val updater = remember { UpdateManager(ctx) }
         var updateStatus by rememberSaveable { mutableStateOf("Version ${updater.currentVersionName()}") }
+        // Asli app ka signature hash — server par dalne ke liye (modified APK block)
+        val certHash = remember { com.example.devboxai.license.LicenseManager.ownCertSha256(ctx) ?: "—" }
+        Text("App Signature (SHA-256):", style = MaterialTheme.typography.bodySmall)
+        Text(certHash, style = MaterialTheme.typography.bodySmall)
         var updateUrl by rememberSaveable { mutableStateOf("") }
         var updateStamp by rememberSaveable { mutableStateOf("") }
         var downloading by remember { mutableStateOf(false) }
