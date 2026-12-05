@@ -34,7 +34,10 @@ class FirebaseConfigStore(context: Context) {
     }
 
     fun load(): FirebaseCredentials? {
-        if (!prefs.getBoolean("configured", false)) return null
+        // Built-in default (project bihari-5581d) — buyer ke fresh install par bhi
+        // license check chale, bina manual Firebase setup ke. Boss chahe to
+        // Firebase Setup screen se apni credentials save karke override kar sakta hai.
+        if (!prefs.getBoolean("configured", false)) return DEFAULT_CREDS
         return FirebaseCredentials(
             projectId = prefs.getString("project_id", "").orEmpty(),
             applicationId = prefs.getString("app_id", "").orEmpty(),
@@ -46,4 +49,15 @@ class FirebaseConfigStore(context: Context) {
     }
 
     fun clear() { prefs.edit().clear().apply() }
+
+    companion object {
+        private val DEFAULT_CREDS = FirebaseCredentials(
+            projectId = "bihari-5581d",
+            applicationId = "1:951917305124:android:ec10935df13d8f238aa7b1",
+            apiKey = "AIzaSyDUthJiW6SRGQ9yfKsNtYXrQo8DGYgY4So",
+            gcmSenderId = "951917305124",
+            storageBucket = "bihari-5581d.firebasestorage.app",
+            databaseUrl = "https://bihari-5581d-default-rtdb.firebaseio.com"
+        )
+    }
 }
