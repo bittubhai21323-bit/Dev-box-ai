@@ -67,41 +67,5 @@ fun LicenseScreen(onLicensed: () -> Unit) {
             "Key ek hi phone par chalegi.",
             fontSize = 13.sp
         )
-        Spacer(Modifier.height(32.dp))
-        // Boss ka apna rasta: Firebase Admin login se bina key ke andar.
-        // (Public sign-up band hai, isliye login sirf Boss hi kar sakta hai.)
-        var showBossLogin by remember { mutableStateOf(false) }
-        var bossEmail by remember { mutableStateOf("") }
-        var bossPass by remember { mutableStateOf("") }
-        TextButton(onClick = { showBossLogin = !showBossLogin }) {
-            Text("Boss Login")
-        }
-        if (showBossLogin) {
-            OutlinedTextField(
-                value = bossEmail, onValueChange = { bossEmail = it },
-                label = { Text("Boss Email") }, singleLine = true,
-                modifier = Modifier.fillMaxWidth()
-            )
-            Spacer(Modifier.height(8.dp))
-            OutlinedTextField(
-                value = bossPass, onValueChange = { bossPass = it },
-                label = { Text("Password") }, singleLine = true,
-                visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
-                modifier = Modifier.fillMaxWidth()
-            )
-            Spacer(Modifier.height(8.dp))
-            Button(
-                onClick = {
-                    busy = true; error = ""
-                    scope.launch {
-                        val r = com.example.devboxai.firebase.AdminAuth.signIn(bossEmail.trim(), bossPass)
-                        if (r.isSuccess) onLicensed() else error = "Login nahi hua — email/password check karo"
-                        busy = false
-                    }
-                },
-                enabled = !busy && bossEmail.isNotBlank() && bossPass.isNotBlank(),
-                modifier = Modifier.fillMaxWidth()
-            ) { Text("Boss Login karo") }
-        }
     }
 }
