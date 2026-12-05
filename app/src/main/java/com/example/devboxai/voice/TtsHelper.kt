@@ -21,7 +21,9 @@ class TtsHelper(context: Context) : TextToSpeech.OnInitListener {
     override fun onInit(status: Int) {
         if (status == TextToSpeech.SUCCESS) {
             tts.language = Locale.US
-            tts.setSpeechRate(0.70f) // slow, clear replies (Boss 2026-12-02: slower, clear words)
+            tts.setSpeechRate(0.72f) // slow, clear replies (Boss 2026-12-02: slower, clear words)
+            tts.setPitch(1.15f) // madhur (sweet) voice — Boss 2026-12-05
+            pickSweetVoice()
             tts.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                 override fun onStart(utteranceId: String?) {
                     MicCoordinator.ttsSpeaking = true
@@ -59,8 +61,21 @@ class TtsHelper(context: Context) : TextToSpeech.OnInitListener {
         speakInternal(clean)
     }
 
+    // Madhur awaaz: phone me female voice mile to wahi chuno (Boss 2026-12-05).
+    private fun pickSweetVoice() {
+        try {
+            val female = tts.voices?.firstOrNull { v ->
+                v.name.contains("female", ignoreCase = true) ||
+                v.name.contains("-f-", ignoreCase = true) ||
+                v.name.endsWith("f", ignoreCase = true)
+            }
+            if (female != null) tts.voice = female
+        } catch (_: Exception) {}
+    }
+
     private fun speakInternal(text: String) {
-        tts.setSpeechRate(0.70f)
+        tts.setSpeechRate(0.72f)
+        tts.setPitch(1.15f)
         // Android TTS ek baar me ~4000 characters se zyada nahi bolta — zyada
         // lamba text ERROR deta hai aur koi callback nahi aata, jis se
         // ttsSpeaking hamesha true atka rehta tha aur mic band lagta tha.

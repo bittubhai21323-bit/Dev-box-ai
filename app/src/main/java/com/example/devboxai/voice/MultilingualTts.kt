@@ -15,7 +15,9 @@ class MultilingualTts(context: Context) : TextToSpeech.OnInitListener {
 
     companion object {
         /** Boss wants answers slow and clear, not fast (2026-12-02: even slower, clear words). */
-        const val SPEECH_RATE = 0.70f
+        const val SPEECH_RATE = 0.72f
+        /** Madhur (sweet) voice pitch — Boss 2026-12-05. */
+        const val SWEET_PITCH = 1.15f
     }
 
     private val appContext = context.applicationContext
@@ -37,9 +39,23 @@ class MultilingualTts(context: Context) : TextToSpeech.OnInitListener {
     // isliye aakhri tukda khatm hone par hi "bolna khatm" mano.
     @Volatile private var pendingChunks = 0
 
+    // Madhur awaaz: phone me female voice mile to wahi chuno (Boss 2026-12-05).
+    private fun pickSweetVoice() {
+        try {
+            val female = tts.voices?.firstOrNull { v ->
+                v.name.contains("female", ignoreCase = true) ||
+                v.name.contains("-f-", ignoreCase = true) ||
+                v.name.endsWith("f", ignoreCase = true)
+            }
+            if (female != null) tts.voice = female
+        } catch (_: Exception) {}
+    }
+
     override fun onInit(status: Int) {
         if (status == TextToSpeech.SUCCESS) {
             tts.setSpeechRate(SPEECH_RATE) // slow, clear replies (Boss's preference)
+            tts.setPitch(SWEET_PITCH) // madhur voice (Boss 2026-12-05)
+            pickSweetVoice()
             tts.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                 override fun onStart(utteranceId: String?) {
                     MicCoordinator.ttsSpeaking = true
@@ -106,6 +122,7 @@ class MultilingualTts(context: Context) : TextToSpeech.OnInitListener {
         Log.d("MultilingualTts", "speak lang=$langTag used=${used.toLanguageTag()}")
         requestFocus()
         tts.setSpeechRate(SPEECH_RATE)
+        tts.setPitch(SWEET_PITCH)
         // Android TTS ~4000 characters se zyada text par ERROR deta hai aur
         // callback nahi aata — ttsSpeaking atka rehta tha, mic kabhi start
         // nahi hota tha. Lambe text ko tukdon me queue karo, aur ERROR par
