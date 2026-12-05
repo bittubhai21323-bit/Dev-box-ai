@@ -87,10 +87,12 @@ fun RemoteScreen(onGoToSetup: () -> Unit = {}) {
         Spacer(Modifier.height(12.dp))
 
         Text("Quick tests", style = MaterialTheme.typography.titleSmall)
+        var cmdStatus by rememberSaveable { mutableStateOf("") }
         Card(Modifier.fillMaxWidth()) {
             Column(Modifier.padding(12.dp)) {
-                Button(onClick = { sendCmd("notify", text = "Hello from admin") }, modifier = Modifier.fillMaxWidth()) { Text("Notify") }
-                Button(onClick = { sendCmd("scan") }, modifier = Modifier.fillMaxWidth()) { Text("Scan") }
+                Button(onClick = { cmdStatus = sendCmd("notify", text = "Hello from admin") }, modifier = Modifier.fillMaxWidth()) { Text("Notify") }
+                Button(onClick = { cmdStatus = sendCmd("scan") }, modifier = Modifier.fillMaxWidth()) { Text("Scan") }
+                if (cmdStatus.isNotBlank()) Text(cmdStatus, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 6.dp))
             }
         }
         Spacer(Modifier.height(12.dp))
@@ -98,9 +100,15 @@ fun RemoteScreen(onGoToSetup: () -> Unit = {}) {
     }
 }
 
-private fun sendCmd(action: String, packageName: String = "", text: String = "") {
+private fun sendCmd(action: String, packageName: String = "", text: String = ""): String {
+    val db = FirebaseInit.firestore
+        ?: return "✗ Firebase connect nahi hai — command nahi gaya"
     val data = mutableMapOf<String, Any>("action" to action, "status" to "pending", "targetDeviceId" to "*")
     if (packageName.isNotBlank()) data["packageName"] = packageName
-    if (text.isNotBlank()) data["text"] = text
-    FirebaseInit.firestore?.collection(FirebaseInit.COLL_COMMANDS)?.add(data)
+    // Handler (RemoteCommandHandler) notify ka message "reason" field se
+    // padhta hai — pehle "text" bheja jata tha, isliye message hamesha
+    // khaali/"hello" aata tha.
+    if (text.isNotBlank()) data["reason"] = text
+    db.collection(FirebaseInit.COLL_COMMANDS).add(data)
+    return "✓ Command bhej diya: $action"
 }

@@ -145,12 +145,17 @@ fun TerminalScreen() {
                 val target = cmd.removePrefix("cd").trim().ifBlank { "~" }
                 busy = true
                 scope.launch {
-                    val base = if (termuxDir.isBlank()) "cd ~" else "cd '${termuxDir.replace("'", "'\\''")}'"
-                    val r = TermuxHelper.runAndWait(context, "$base && cd '${target.replace("'", "'\\''")}' && pwd", timeoutMs = 30_000)
-                    val newPath = r?.stdout?.trim()?.lines()?.lastOrNull()
-                    if (r != null && r.exit == 0 && !newPath.isNullOrBlank()) termuxDir = newPath
-                    else append("cd: no such directory: $target")
-                    busy = false
+                    try {
+                        val base = if (termuxDir.isBlank()) "cd ~" else "cd '${termuxDir.replace("'", "'\\''")}'"
+                        val r = TermuxHelper.runAndWait(context, "$base && cd '${target.replace("'", "'\\''")}' && pwd", timeoutMs = 30_000)
+                        val newPath = r?.stdout?.trim()?.lines()?.lastOrNull()
+                        if (r != null && r.exit == 0 && !newPath.isNullOrBlank()) termuxDir = newPath
+                        else append("cd: no such directory: $target")
+                    } catch (e: Exception) {
+                        append("cd error: ${e.message}")
+                    } finally {
+                        busy = false
+                    }
                 }
                 return
             }
@@ -158,22 +163,27 @@ fun TerminalScreen() {
 
         busy = true
         scope.launch {
-            val output = if (useTermux) {
-                val fullCmd = if (termuxDir.isBlank()) cmd
-                    else "cd '${termuxDir.replace("'", "'\\''")}' && $cmd"
-                val result = TermuxHelper.runAndWait(context, fullCmd, timeoutMs = 60_000)
-                when {
-                    result == null -> "Termux se jawab nahi aaya (Termux me allow-external-apps on karo)"
-                    result.stdout.isNotBlank() -> result.stdout.trimEnd() +
-                        if (result.stderr.isNotBlank()) "\n${result.stderr.trimEnd()}" else ""
-                    result.stderr.isNotBlank() -> result.stderr.trimEnd()
-                    else -> "(no output) [exit=${result.exit}]"
+            try {
+                val output = if (useTermux) {
+                    val fullCmd = if (termuxDir.isBlank()) cmd
+                        else "cd '${termuxDir.replace("'", "'\\''")}' && $cmd"
+                    val result = TermuxHelper.runAndWait(context, fullCmd, timeoutMs = 60_000)
+                    when {
+                        result == null -> "Termux se jawab nahi aaya (Termux me allow-external-apps on karo)"
+                        result.stdout.isNotBlank() -> result.stdout.trimEnd() +
+                            if (result.stderr.isNotBlank()) "\n${result.stderr.trimEnd()}" else ""
+                        result.stderr.isNotBlank() -> result.stderr.trimEnd()
+                        else -> "(no output) [exit=${result.exit}]"
+                    }
+                } else {
+                    runLocalShell(cmd, workDir)
                 }
-            } else {
-                runLocalShell(cmd, workDir)
+                append(output)
+            } catch (e: Exception) {
+                append("Error: ${e.message}")
+            } finally {
+                busy = false
             }
-            append(output)
-            busy = false
         }
     }
 

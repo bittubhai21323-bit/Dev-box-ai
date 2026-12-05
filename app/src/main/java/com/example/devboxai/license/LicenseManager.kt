@@ -1,6 +1,7 @@
 package com.example.devboxai.license
 
 import android.content.Context
+import android.os.SystemClock
 import android.provider.Settings
 import com.example.devboxai.SettingsStore
 import com.example.devboxai.firebase.AdminAuth
@@ -27,6 +28,35 @@ object LicenseManager {
     const val COLL_LICENSES = "devbox_licenses"
     private const val OFFLINE_GRACE_MS = 7L * 24 * 60 * 60 * 1000
 
+    // Security (2026-12-05): sirf Boss ka apna Firebase UID hi admin bypass dega.
+    // Sirf "koi bhi signed-in user" check karne se koi bhi apna account bana ke
+    // bypass kar sakta tha (sign-up REST API se bhi hota hai). Boss ke paas
+    // apni license key bhi hai, isliye UID badle to bhi key se app khulega.
+    private const val BOSS_UID = "O7uVTQCpbMQbZfY12mgQkjTBnj73"
+
+    fun isAdmin(): Boolean = AdminAuth.currentUid == BOSS_UID
+
+    /**
+     * Security (2026-12-05): phone ki ghadi peeche karke expiry bypass rokna.
+     * Effective time = max(wall clock, sabse bada dekha gaya wall time,
+     * verify ke time ka wall + tab se elapsedRealtime ka antar).
+     * Ghadi peeche karne se elapsedRealtime nahi ghata, isliye expiry nahi bachegi.
+     */
+    private fun effectiveNow(store: SettingsStore): Long {
+        val wall = System.currentTimeMillis()
+        var best = maxOf(wall, store.licenseMaxWallSeen)
+        val elapsedAnchor = store.licenseElapsedAnchor
+        val wallAnchor = store.licenseWallAnchor
+        if (elapsedAnchor > 0 && wallAnchor > 0) {
+            val elapsed = SystemClock.elapsedRealtime()
+            if (elapsed >= elapsedAnchor) {
+                best = maxOf(best, wallAnchor + (elapsed - elapsedAnchor))
+            }
+        }
+        if (best > store.licenseMaxWallSeen) store.licenseMaxWallSeen = best
+        return best
+    }
+
     sealed class Result {
         object Licensed : Result()
         data class Denied(val reason: String) : Result()
@@ -44,17 +74,20 @@ object LicenseManager {
      *  Boss (2026-12-05): key ek baar is device par verify ho jaye to device
      *  hamesha allow rahe — sirf expiry (jitne din ka license) tak. */
     fun quickLicensed(context: Context): Boolean {
-        if (AdminAuth.isSignedIn) return true
+        if (isAdmin()) return true
         val store = SettingsStore(context)
+        // Plain-prefs fallback me license fields edit ho sakte hain — offline
+        // bharosa nahi, server verify zaroori.
+        if (!store.isEncrypted) return false
         if (store.licenseKey.isBlank()) return false
-        val now = System.currentTimeMillis()
+        val now = effectiveNow(store)
         if (store.licenseExpiry in 1..now) return false
         return store.licenseLastCheck > 0
     }
 
     /** Saved key ko server (Firestore) se verify karo. */
     suspend fun verifySaved(context: Context): Result {
-        if (AdminAuth.isSignedIn) return Result.Licensed
+        if (isAdmin()) return Result.Licensed
         val store = SettingsStore(context)
         val key = store.licenseKey
         if (key.isBlank()) return Result.Denied("License key nahi hai")
@@ -63,7 +96,7 @@ object LicenseManager {
 
     /** Nayi key dal ke verify karo; sahi ho to save kar do. */
     suspend fun activate(context: Context, rawKey: String): Result {
-        if (AdminAuth.isSignedIn) return Result.Licensed
+        if (isAdmin()) return Result.Licensed
         val key = rawKey.trim().uppercase()
         if (!key.startsWith("DEVBOX-") || key.length < 15) {
             return Result.Denied("Key ka format galat hai (DEVBOX-XXXX-XXXX-XXXX)")
@@ -76,6 +109,12 @@ object LicenseManager {
     }
 
     private suspend fun verify(context: Context, key: String): Result {
+        // Firebase kabhi-kabhi app start par init nahi hota (creds baad me
+        // save hue hon) — pehle ek baar init try karo, warna sahi key bhi
+        // "server se connect nahi ho paya" par atki rehti thi.
+        if (FirebaseInit.firestore == null) {
+            try { com.example.devboxai.firebase.FirebaseBootstrap.init(context) } catch (_: Exception) {}
+        }
         val db = FirebaseInit.firestore
             ?: return Result.Denied("Server se connect nahi ho paya — internet/Firebase check karo")
         return try {
@@ -85,7 +124,7 @@ object LicenseManager {
             val active = snap.getBoolean("active") ?: false
             if (!active) return Result.Denied("Ye key band (inactive) hai")
             val expiry = snap.getLong("expiry") ?: 0L
-            val now = System.currentTimeMillis()
+            val now = effectiveNow(SettingsStore(context))
             if (expiry in 1..now) return Result.Denied("Key ki expiry nikal gayi hai")
             val boundDevice = snap.getString("deviceId") ?: ""
             val myDevice = deviceId(context)
@@ -99,6 +138,9 @@ object LicenseManager {
             val store = SettingsStore(context)
             store.licenseLastCheck = now
             store.licenseExpiry = expiry
+            // Monotonic anchor: ghadi peeche karne par bhi expiry sahi rahegi.
+            store.licenseWallAnchor = now
+            store.licenseElapsedAnchor = SystemClock.elapsedRealtime()
             Result.Licensed
         } catch (e: Exception) {
             // Network fail — offline grace dekho

@@ -56,6 +56,25 @@ fun FileEditorScreen() {
         return sb.toString()
     }
 
+    // Security (2026-12-05): save naam me "../" ho to file Downloads/DevBox ke
+    // bahar likh sakti thi — sirf simple naam allow karo.
+    fun safeName(raw: String, fallback: String): String {
+        val base = raw.substringAfterLast('/').substringAfterLast('\\').trim()
+        return if (base.isBlank() || base == "." || base == "..") fallback else base
+    }
+
+    // Security (2026-12-05): bahut badi file puri RAM me padhne se app crash
+    // (OOM) hota tha — 64 MB cap.
+    fun readCapped(input: java.io.InputStream, cap: Int = 64 * 1024 * 1024): ByteArray? {
+        val out = java.io.ByteArrayOutputStream(); val buf = ByteArray(8192); var total = 0
+        while (true) {
+            val n = input.read(buf); if (n < 0) break
+            total += n; if (total > cap) return null
+            out.write(buf, 0, n)
+        }
+        return out.toByteArray()
+    }
+
     suspend fun saveBytes(data: ByteArray, name: String): String = withContext(Dispatchers.IO) {
         try {
             val dir = File(
@@ -63,7 +82,8 @@ fun FileEditorScreen() {
                     android.os.Environment.DIRECTORY_DOWNLOADS
                 ), "DevBox"
             ).apply { mkdirs() }
-            val f = File(dir, name.ifBlank { "edited-file" })
+            val f = File(dir, safeName(name, "edited-file"))
+            if (!f.canonicalPath.startsWith(dir.canonicalPath)) return@withContext "Error: galat naam"
             f.writeBytes(data); f.absolutePath
         } catch (e: Exception) { "Error: ${e.message}" }
     }
@@ -73,9 +93,9 @@ fun FileEditorScreen() {
         scope.launch {
             status = "Padh raha hu..."
             val data = withContext(Dispatchers.IO) {
-                try { context.contentResolver.openInputStream(uri)?.readBytes() } catch (_: Exception) { null }
+                try { context.contentResolver.openInputStream(uri)?.use { readCapped(it) } } catch (_: Exception) { null }
             }
-            if (data == null) { status = "File padh nahi paya"; return@launch }
+            if (data == null) { status = "File padh nahi paya (ya 64 MB se badi hai)"; return@launch }
             bytes = data
             fileName = uri.lastPathSegment ?: "file"
             newName = fileName

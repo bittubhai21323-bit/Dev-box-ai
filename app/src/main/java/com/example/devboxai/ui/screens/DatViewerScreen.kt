@@ -94,14 +94,25 @@ fun DatViewerScreen() {
         return sb.toString() to aiSummary.toString()
     }
 
+    // Security (2026-12-05): bahut badi file puri RAM me padhne se OOM crash — 64 MB cap.
+    fun readCapped(input: java.io.InputStream, cap: Int = 64 * 1024 * 1024): ByteArray? {
+        val out = java.io.ByteArrayOutputStream(); val buf = ByteArray(8192); var total = 0
+        while (true) {
+            val n = input.read(buf); if (n < 0) break
+            total += n; if (total > cap) return null
+            out.write(buf, 0, n)
+        }
+        return out.toByteArray()
+    }
+
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
         if (uri == null) return@rememberLauncherForActivityResult
         scope.launch {
             status = "Padh raha hu..."
             val data = withContext(Dispatchers.IO) {
-                try { context.contentResolver.openInputStream(uri)?.readBytes() } catch (_: Exception) { null }
+                try { context.contentResolver.openInputStream(uri)?.use { readCapped(it) } } catch (_: Exception) { null }
             }
-            if (data == null) { status = "File padh nahi paya"; return@launch }
+            if (data == null) { status = "File padh nahi paya (ya 64 MB se badi hai)"; return@launch }
             val name = uri.lastPathSegment ?: "file.dat"
             val (shown, aiSum) = withContext(Dispatchers.Default) { analyze(data, name) }
             contentText = shown; summaryForAi = aiSum; aiText = ""

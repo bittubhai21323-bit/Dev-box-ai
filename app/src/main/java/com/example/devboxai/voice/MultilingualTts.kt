@@ -33,6 +33,10 @@ class MultilingualTts(context: Context) : TextToSpeech.OnInitListener {
     /** Called on the main thread when speech finishes (done or error). */
     @Volatile var onSpeechDone: (() -> Unit)? = null
 
+    // Lambe text ke tukde queue hote hain — onDone har tukde par aata hai,
+    // isliye aakhri tukda khatm hone par hi "bolna khatm" mano.
+    @Volatile private var pendingChunks = 0
+
     override fun onInit(status: Int) {
         if (status == TextToSpeech.SUCCESS) {
             tts.setSpeechRate(SPEECH_RATE) // slow, clear replies (Boss's preference)
@@ -41,20 +45,29 @@ class MultilingualTts(context: Context) : TextToSpeech.OnInitListener {
                     MicCoordinator.ttsSpeaking = true
                 }
                 override fun onDone(utteranceId: String?) {
-                    MicCoordinator.ttsSpeaking = false
-                    abandonFocus()
-                    try { onSpeechDone?.invoke() } catch (_: Exception) {}
+                    if (pendingChunks > 0) pendingChunks--
+                    if (pendingChunks == 0) {
+                        MicCoordinator.ttsSpeaking = false
+                        abandonFocus()
+                        try { onSpeechDone?.invoke() } catch (_: Exception) {}
+                    }
                 }
                 @Deprecated("Deprecated in Java")
                 override fun onError(utteranceId: String?) {
-                    MicCoordinator.ttsSpeaking = false
-                    abandonFocus()
-                    try { onSpeechDone?.invoke() } catch (_: Exception) {}
+                    if (pendingChunks > 0) pendingChunks--
+                    if (pendingChunks == 0) {
+                        MicCoordinator.ttsSpeaking = false
+                        abandonFocus()
+                        try { onSpeechDone?.invoke() } catch (_: Exception) {}
+                    }
                 }
                 override fun onError(utteranceId: String?, errorCode: Int) {
-                    MicCoordinator.ttsSpeaking = false
-                    abandonFocus()
-                    try { onSpeechDone?.invoke() } catch (_: Exception) {}
+                    if (pendingChunks > 0) pendingChunks--
+                    if (pendingChunks == 0) {
+                        MicCoordinator.ttsSpeaking = false
+                        abandonFocus()
+                        try { onSpeechDone?.invoke() } catch (_: Exception) {}
+                    }
                 }
             })
             ready = true
@@ -93,8 +106,40 @@ class MultilingualTts(context: Context) : TextToSpeech.OnInitListener {
         Log.d("MultilingualTts", "speak lang=$langTag used=${used.toLanguageTag()}")
         requestFocus()
         tts.setSpeechRate(SPEECH_RATE)
+        // Android TTS ~4000 characters se zyada text par ERROR deta hai aur
+        // callback nahi aata — ttsSpeaking atka rehta tha, mic kabhi start
+        // nahi hota tha. Lambe text ko tukdon me queue karo, aur ERROR par
+        // flag reset karke onSpeechDone bhi chalao.
+        val chunks = chunkText(text)
+        pendingChunks = chunks.size
         MicCoordinator.ttsSpeaking = true
-        tts.speak(text, TextToSpeech.QUEUE_FLUSH, null, "ml_tts_${System.nanoTime()}")
+        chunks.forEachIndexed { i, chunk ->
+            val mode = if (i == 0) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD
+            val result = tts.speak(chunk, mode, null, "ml_tts_${System.nanoTime()}_$i")
+            if (result == TextToSpeech.ERROR) {
+                if (pendingChunks > 0) pendingChunks--
+                if (pendingChunks == 0) {
+                    MicCoordinator.ttsSpeaking = false
+                    abandonFocus()
+                    try { onSpeechDone?.invoke() } catch (_: Exception) {}
+                }
+            }
+        }
+    }
+
+    private fun chunkText(text: String, maxLen: Int = 3500): List<String> {
+        if (text.length <= maxLen) return listOf(text)
+        val out = mutableListOf<String>()
+        var rest = text
+        while (rest.length > maxLen) {
+            var cut = rest.lastIndexOfAny(charArrayOf('.', '।', '!', '?', '\n'), maxLen)
+            if (cut < maxLen / 2) cut = rest.lastIndexOf(' ', maxLen)
+            if (cut <= 0) cut = maxLen
+            out.add(rest.substring(0, cut + 1).trim())
+            rest = rest.substring(cut + 1).trim()
+        }
+        if (rest.isNotBlank()) out.add(rest)
+        return out
     }
 
     private fun requestFocus() {
@@ -133,6 +178,7 @@ class MultilingualTts(context: Context) : TextToSpeech.OnInitListener {
 
     fun stop() {
         pending.clear()
+        pendingChunks = 0
         tts.stop()
         MicCoordinator.ttsSpeaking = false
         abandonFocus()

@@ -17,7 +17,13 @@ class ConversationEngine(
     private val apiKeyProvider: () -> String,
     private val contextProvider: () -> android.content.Context? = { null }
 ) {
-    private val client = OkHttpClient()
+    // Pollinations/Gemini kabhi slow hote hain — default 10s read timeout par
+    // jawab beech me kat jata tha. Lambe timeout rakho.
+    private val client = OkHttpClient.Builder()
+        .connectTimeout(15, java.util.concurrent.TimeUnit.SECONDS)
+        .readTimeout(90, java.util.concurrent.TimeUnit.SECONDS)
+        .writeTimeout(30, java.util.concurrent.TimeUnit.SECONDS)
+        .build()
 
     companion object {
         // Boss ke standing orders DevBox AI ke liye (2026-11-28):
@@ -136,15 +142,21 @@ class ConversationEngine(
             put("model", "openai")
             put("messages", messagesJson)
         }
-        val response = withContext(Dispatchers.IO) {
-            val req = Request.Builder()
-                .url("https://text.pollinations.ai/openai")
-                .post(payload.toString().toRequestBody("application/json".toMediaType()))
-                .build()
-            client.newCall(req).execute().use { res ->
-                if (!res.isSuccessful) "Error: ${res.body?.string()}"
-                else res.body?.string() ?: ""
+        // Network fail (internet band/timeout) par pehle exception upar jaata
+        // tha aur chat ka Send button hamesha ke liye busy atka rehta tha.
+        val response = try {
+            withContext(Dispatchers.IO) {
+                val req = Request.Builder()
+                    .url("https://text.pollinations.ai/openai")
+                    .post(payload.toString().toRequestBody("application/json".toMediaType()))
+                    .build()
+                client.newCall(req).execute().use { res ->
+                    if (!res.isSuccessful) "Error: ${res.body?.string()}"
+                    else res.body?.string() ?: ""
+                }
             }
+        } catch (e: Exception) {
+            return "Boss, server se jawab nahi aaya (${e.javaClass.simpleName}) — internet check karke dobara bhejo."
         }
         return try {
             JSONObject(response).getJSONArray("choices")
@@ -170,16 +182,20 @@ class ConversationEngine(
                 JSONObject().put("parts", JSONArray().put(JSONObject().put("text", fullSystemPrompt())))
             )
         }
-        val response = withContext(Dispatchers.IO) {
-            val req = Request.Builder()
-                .url("https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent")
-                .header("x-goog-api-key", key)
-                .post(payload.toString().toRequestBody("application/json".toMediaType()))
-                .build()
-            client.newCall(req).execute().use { res ->
-                if (!res.isSuccessful) "Error: ${res.body?.string()}"
-                else res.body?.string() ?: ""
+        val response = try {
+            withContext(Dispatchers.IO) {
+                val req = Request.Builder()
+                    .url("https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent")
+                    .header("x-goog-api-key", key)
+                    .post(payload.toString().toRequestBody("application/json".toMediaType()))
+                    .build()
+                client.newCall(req).execute().use { res ->
+                    if (!res.isSuccessful) "Error: ${res.body?.string()}"
+                    else res.body?.string() ?: ""
+                }
             }
+        } catch (e: Exception) {
+            return "Boss, Gemini server se jawab nahi aaya (${e.javaClass.simpleName}) — internet check karke dobara bhejo."
         }
         return try {
             JSONObject(response).getJSONArray("candidates")

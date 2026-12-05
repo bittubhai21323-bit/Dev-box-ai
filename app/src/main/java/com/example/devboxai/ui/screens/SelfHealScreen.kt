@@ -89,15 +89,30 @@ fun SelfHealScreen() {
         Card(Modifier.fillMaxWidth()) {
             Column(Modifier.padding(12.dp)) {
                 Text("Update", style = MaterialTheme.typography.titleSmall)
-                Text("Managed via Firebase Remote Config", style = MaterialTheme.typography.bodySmall)
+                Text("GitHub release se naya build check hota hai", style = MaterialTheme.typography.bodySmall)
                 LinearProgressIndicator(progress = { dlProgress / 100f }, modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp))
+                // Pehle ye button nakli tha: hamesha example.com se download
+                // try karta tha aur "Downloading…" par atka rehta tha. Ab asli
+                // GitHub check (Settings/HUD wala hi rasta).
                 Button(onClick = { scope.launch {
-                    val info = um.checkFromRemoteConfig(um.currentVersionCode() + 1, "next", "https://example.com/devbox.apk", "Bug fixes", false)
+                    status = "Update check ho raha hai…"
+                    val info = um.checkFromGitHub()
                     if (info.available) {
-                        status = "Downloading…"
-                        val apk = um.downloadApk(info.apkUrl) { dlProgress = it }
-                        if (apk != null) { status = "Installing…"; um.installApkFallback(apk) }
-                    } else status = "Already up to date"
+                        if (!um.canInstallPackages()) {
+                            um.requestInstallPermission()
+                            status = "Pehle 'Install unknown apps' ki permission do, phir dobara dabao"
+                        } else {
+                            status = "Downloading…"
+                            dlProgress = 0
+                            val apk = um.downloadApk(info.apkUrl) { dlProgress = it }
+                            if (apk != null) {
+                                status = "Installing…"
+                                val launched = um.installApkFallback(apk)
+                                if (launched) um.markInstalled(info.changelog.removePrefix("Stamp: "))
+                                else status = "Install fail — dobara try karo"
+                            } else status = "Download fail — internet check karo"
+                        }
+                    } else status = "✓ App up-to-date hai"
                 } }) { Text("Check update") }
             }
         }

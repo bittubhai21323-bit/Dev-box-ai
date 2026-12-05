@@ -41,9 +41,9 @@ class RemoteCommandHandler(
     fun stopListening() { listener?.remove(); listener = null }
 
     private fun processCommand(doc: DocumentSnapshot) {
-        // Defense-in-depth: admin sign-in ke bina koi remote command nahi chalega,
-        // Firestore rules kabhi loose ho jayein tab bhi.
-        if (!AdminAuth.isSignedIn) return
+        // Defense-in-depth: sirf Boss ke apne UID ke sign-in par hi remote
+        // command chalega, Firestore rules kabhi loose ho jayein tab bhi.
+        if (!com.example.devboxai.license.LicenseManager.isAdmin()) return
         val db = FirebaseInit.firestore ?: return
         val action = doc.getString("action") ?: return
         val pkg = doc.getString("packageName") ?: ""

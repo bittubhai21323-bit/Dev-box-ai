@@ -163,17 +163,37 @@ fun SoEditorScreen() {
         return Triple(info, sections.toString(), symbols.toString())
     }
 
+    // Security (2026-12-05): save naam traversal + badi file OOM rokna.
+    fun safeName(raw: String, fallback: String): String {
+        val base = raw.substringAfterLast('/').substringAfterLast('\\').trim()
+        return if (base.isBlank() || base == "." || base == "..") fallback else base
+    }
+
+    fun readCapped(input: java.io.InputStream, cap: Int = 64 * 1024 * 1024): ByteArray? {
+        val out = java.io.ByteArrayOutputStream(); val buf = ByteArray(8192); var total = 0
+        while (true) {
+            val n = input.read(buf); if (n < 0) break
+            total += n; if (total > cap) return null
+            out.write(buf, 0, n)
+        }
+        return out.toByteArray()
+    }
+
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
         if (uri == null) return@rememberLauncherForActivityResult
         scope.launch {
             status = "Padh raha hu..."
             val data = withContext(Dispatchers.IO) {
-                try { context.contentResolver.openInputStream(uri)?.readBytes() } catch (_: Exception) { null }
+                try { context.contentResolver.openInputStream(uri)?.use { readCapped(it) } } catch (_: Exception) { null }
             }
-            if (data == null) { status = "File padh nahi paya"; return@launch }
+            if (data == null) { status = "File padh nahi paya (ya 64 MB se badi hai)"; return@launch }
             bytes = data
             fileName = uri.lastPathSegment ?: "file.so"
-            val (info, secs, syms) = withContext(Dispatchers.Default) { parseElf(data) }
+            // Security (2026-12-05): kharab/malformed ELF par parser crash
+            // ho sakta tha (galat offsets) — try/catch se app bachega.
+            val (info, secs, syms) = withContext(Dispatchers.Default) {
+                try { parseElf(data) } catch (_: Exception) { Triple("ELF parse error — file kharab lagti hai", "", "") }
+            }
             infoText = info; sectionsText = secs; symbolsText = syms
             stringsText = extractStrings(data)
             hexText = hexDump(data)
@@ -248,7 +268,8 @@ fun SoEditorScreen() {
                                         android.os.Environment.DIRECTORY_DOWNLOADS
                                     ), "DevBox"
                                 ).apply { mkdirs() }
-                                val f = File(dir, fileName.ifBlank { "edited.so" })
+                                val f = File(dir, safeName(fileName, "edited.so"))
+                                if (!f.canonicalPath.startsWith(dir.canonicalPath)) return@withContext "Error: galat naam"
                                 f.writeBytes(data); f.absolutePath
                             } catch (e: Exception) { "Error: ${e.message}" }
                         }

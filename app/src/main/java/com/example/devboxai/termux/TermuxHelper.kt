@@ -8,7 +8,6 @@ import android.util.Log
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.random.Random
@@ -74,20 +73,20 @@ object TermuxHelper {
         timeoutMs: Long = 180_000
     ): TermuxResultBus.Result? {
         val id = Random.nextInt(100_000, 900_000)
-        val job: Job = CoroutineScope(Dispatchers.IO).launch { }
-        job.cancel()
-
-        var captured: TermuxResultBus.Result? = null
+        // Pehle collector dusre thread par ek plain var me result likhta tha
+        // aur ye loop use padhta tha — bina volatile ke result kabhi dikhta
+        // hi nahi tha aur har command timeout tak atka rehta tha. Ab seedha
+        // Flow se pehla matching result lo.
+        val deferred = kotlinx.coroutines.CompletableDeferred<TermuxResultBus.Result>()
         val collectorJob = CoroutineScope(Dispatchers.IO).launch {
-            TermuxResultBus.results.collect { r -> if (r.requestId == id) captured = r }
+            TermuxResultBus.results.collect { r ->
+                if (r.requestId == id) deferred.complete(r)
+            }
         }
         if (!runWithResult(context, command, id)) {
             collectorJob.cancel(); return null
         }
-        val result = withTimeoutOrNull(timeoutMs) {
-            while (captured == null) { kotlinx.coroutines.delay(100) }
-            captured
-        }
+        val result = withTimeoutOrNull(timeoutMs) { deferred.await() }
         collectorJob.cancel()
         return result
     }

@@ -1,7 +1,12 @@
 package com.example.devboxai.ui.screens
 
+import android.Manifest
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.provider.Settings
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
@@ -44,6 +49,25 @@ fun VoiceControlScreen() {
     var typed by remember { mutableStateOf("") }
     var lastLang by remember { mutableStateOf("—") }
     var chatting by remember { mutableStateOf(false) }
+    var voiceStatus by remember { mutableStateOf("") }
+
+    fun startVoiceChat() {
+        chatting = true
+        voiceStatus = ""
+        manager.listenAndChat(
+            onHistory = { cmd, res, lang -> lastLang = lang; history.add(0, VoiceRow(cmd, res, lang)) },
+            onEnd = { chatting = false }
+        )
+    }
+
+    // Mic permission bina diye Speak button chup-chaap fail ho jata tha —
+    // pehle permission mango, mile to hi chat shuru karo.
+    val micPermLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) startVoiceChat()
+        else voiceStatus = "Mic permission nahi mili — bina iske voice chat nahi chalega"
+    }
 
     Column(Modifier.fillMaxSize().padding(12.dp).verticalScroll(rememberScrollState())) {
         Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
@@ -66,22 +90,37 @@ fun VoiceControlScreen() {
             }
         }
         Spacer(Modifier.height(10.dp))
-        AssistChip(onClick = { }, label = { Text("Last detected: $lastLang", fontFamily = FontFamily.Monospace) })
+        // Chip pehle khaali tha (kuch nahi karta tha) — ab dabane par DevBox
+        // bol ke sunayega ki aakhri language kaunsi pehchani gayi thi.
+        AssistChip(
+            onClick = {
+                val lang = if (lastLang == "—") "en" else lastLang
+                manager.speak(
+                    if (lastLang == "—") "Boss, abhi koi language detect nahi hui" else "Boss, last detected language: $lastLang",
+                    lang
+                )
+            },
+            label = { Text("Last detected: $lastLang", fontFamily = FontFamily.Monospace) }
+        )
         Spacer(Modifier.height(10.dp))
 
         Button(
             onClick = {
-                chatting = true
-                manager.listenAndChat(
-                    onHistory = { cmd, res, lang -> lastLang = lang; history.add(0, VoiceRow(cmd, res, lang)) },
-                    onEnd = { chatting = false }
-                )
+                val granted = ContextCompat.checkSelfPermission(
+                    context, Manifest.permission.RECORD_AUDIO
+                ) == PackageManager.PERMISSION_GRANTED
+                if (granted) startVoiceChat()
+                else micPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
             },
             enabled = !chatting,
             modifier = Modifier.fillMaxWidth().height(80.dp)
         ) {
             Icon(Icons.Default.Mic, null, modifier = Modifier.size(32.dp)); Spacer(Modifier.width(12.dp))
             Text(if (chatting) "Baat chal rahi hai… 'Bas' bolo band karne ke liye" else "Speak — Voice Chat (any language)", style = MaterialTheme.typography.titleMedium)
+        }
+        if (voiceStatus.isNotBlank()) {
+            Spacer(Modifier.height(6.dp))
+            Text(voiceStatus, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
         }
         Spacer(Modifier.height(8.dp))
 
@@ -100,7 +139,17 @@ fun VoiceControlScreen() {
                 items(history) { row ->
                     Column(Modifier.padding(vertical = 4.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            AssistChip(onClick = { }, label = { Text(row.lang, style = MaterialTheme.typography.labelSmall) })
+                            // Chip dabane par wahi purana command dobara chalega
+                            AssistChip(
+                                onClick = {
+                                    if (row.cmd.isNotBlank()) {
+                                        manager.execute(row.cmd) { cmd, res, lang ->
+                                            lastLang = lang; history.add(0, VoiceRow(cmd, res, lang))
+                                        }
+                                    }
+                                },
+                                label = { Text(row.lang, style = MaterialTheme.typography.labelSmall) }
+                            )
                             Spacer(Modifier.width(6.dp)); Text("🎤 ${row.cmd}", style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace)
                         }
                         Text("→ ${row.res}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)

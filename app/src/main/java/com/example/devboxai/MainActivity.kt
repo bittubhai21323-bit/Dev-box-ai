@@ -102,7 +102,16 @@ private fun Root() {
 
     val permLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
-    ) {}
+    ) {
+        // Mic permission milte hi wake-word service phir se start karo —
+        // pehle permission se pehle start hone par service foreground nahi
+        // ban pati thi aur Android use maar deta tha (mic band lagta tha).
+        try {
+            context.startForegroundService(
+                Intent(context, com.example.devboxai.voice.WakeWordService::class.java)
+            )
+        } catch (_: Exception) {}
+    }
 
     // License gate (Boss, 2026-12-05): bina sahi key ke app nahi khulega.
     // Boss (Firebase Admin login) hamesha andar; buyer ko key chahiye.
@@ -110,6 +119,8 @@ private fun Root() {
         mutableStateOf(com.example.devboxai.license.LicenseManager.quickLicensed(context))
     }
     var licenseChecked by remember { mutableStateOf(false) }
+    var showFirebaseSetup by remember { mutableStateOf(false) }
+    val licenseScope = rememberCoroutineScope()
     LaunchedEffect(Unit) {
         if (!licensed) {
             val r = com.example.devboxai.license.LicenseManager.verifySaved(context)
@@ -117,9 +128,38 @@ private fun Root() {
         }
         licenseChecked = true
     }
-    if (licenseChecked && !licensed) {
+    if (!licenseChecked) {
+        // Check chalne tak app ki UI flash na ho — sirf loading dikhao
         DevBoxBackground {
-            com.example.devboxai.ui.screens.LicenseScreen(onLicensed = { licensed = true })
+            Column(
+                modifier = Modifier.fillMaxSize().padding(24.dp),
+                verticalArrangement = Arrangement.Center,
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                CircularProgressIndicator()
+                Spacer(Modifier.height(12.dp))
+                Text("License check ho raha hai...")
+            }
+        }
+        return
+    }
+    if (!licensed) {
+        DevBoxBackground {
+            if (showFirebaseSetup) {
+                com.example.devboxai.ui.screens.FirebaseSetupScreen(onDone = {
+                    showFirebaseSetup = false
+                    try { (context.applicationContext as DevBoxApp).restartFirebase() } catch (_: Exception) {}
+                    licenseScope.launch {
+                        val r = com.example.devboxai.license.LicenseManager.verifySaved(context)
+                        licensed = r is com.example.devboxai.license.LicenseManager.Result.Licensed
+                    }
+                })
+            } else {
+                com.example.devboxai.ui.screens.LicenseScreen(
+                    onLicensed = { licensed = true },
+                    onOpenFirebaseSetup = { showFirebaseSetup = true }
+                )
+            }
         }
         return
     }
@@ -131,7 +171,12 @@ private fun Root() {
         try {
             val rcm = com.example.devboxai.firebase.RemoteConfigManager()
             rcm.init()
-            val minV = rcm.flags.value.minVersionCode
+            // Security (2026-12-05): fetch fail/offline par bhi purana dekha gaya
+            // min_version_code yaad rakho, taaki block bypass na ho.
+            val store = SettingsStore(context)
+            val fetchedMinV = rcm.flags.value.minVersionCode
+            if (fetchedMinV > store.minVersionCodeSeen) store.minVersionCodeSeen = fetchedMinV
+            val minV = maxOf(fetchedMinV, store.minVersionCodeSeen)
             val myV = try {
                 context.packageManager.getPackageInfo(context.packageName, 0).longVersionCode
             } catch (_: Exception) { 0L }

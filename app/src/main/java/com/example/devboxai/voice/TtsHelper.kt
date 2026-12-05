@@ -14,6 +14,10 @@ class TtsHelper(context: Context) : TextToSpeech.OnInitListener {
     // before the engine finished initializing — queue and flush on ready.
     private val pending = ConcurrentLinkedQueue<String>()
 
+    // Lambe text ke tukde queue hote hain — aakhri tukda khatm hone par hi
+    // ttsSpeaking false karo, warna mic beech me DevBox ki awaaz sun lega.
+    @Volatile private var pendingChunks = 0
+
     override fun onInit(status: Int) {
         if (status == TextToSpeech.SUCCESS) {
             tts.language = Locale.US
@@ -23,14 +27,17 @@ class TtsHelper(context: Context) : TextToSpeech.OnInitListener {
                     MicCoordinator.ttsSpeaking = true
                 }
                 override fun onDone(utteranceId: String?) {
-                    MicCoordinator.ttsSpeaking = false
+                    if (pendingChunks > 0) pendingChunks--
+                    if (pendingChunks == 0) MicCoordinator.ttsSpeaking = false
                 }
                 @Deprecated("Deprecated in Java")
                 override fun onError(utteranceId: String?) {
-                    MicCoordinator.ttsSpeaking = false
+                    if (pendingChunks > 0) pendingChunks--
+                    if (pendingChunks == 0) MicCoordinator.ttsSpeaking = false
                 }
                 override fun onError(utteranceId: String?, errorCode: Int) {
-                    MicCoordinator.ttsSpeaking = false
+                    if (pendingChunks > 0) pendingChunks--
+                    if (pendingChunks == 0) MicCoordinator.ttsSpeaking = false
                 }
             })
             ready = true
@@ -54,12 +61,41 @@ class TtsHelper(context: Context) : TextToSpeech.OnInitListener {
 
     private fun speakInternal(text: String) {
         tts.setSpeechRate(0.70f)
+        // Android TTS ek baar me ~4000 characters se zyada nahi bolta — zyada
+        // lamba text ERROR deta hai aur koi callback nahi aata, jis se
+        // ttsSpeaking hamesha true atka rehta tha aur mic band lagta tha.
+        // Isliye lambe text ko tukdon me queue karo.
+        val chunks = chunkText(text)
+        pendingChunks = chunks.size
         MicCoordinator.ttsSpeaking = true
-        tts.speak(text, TextToSpeech.QUEUE_FLUSH, null, "devbox_${System.nanoTime()}")
+        chunks.forEachIndexed { i, chunk ->
+            val mode = if (i == 0) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD
+            val result = tts.speak(chunk, mode, null, "devbox_${System.nanoTime()}_$i")
+            if (result == TextToSpeech.ERROR) {
+                if (pendingChunks > 0) pendingChunks--
+                if (pendingChunks == 0) MicCoordinator.ttsSpeaking = false
+            }
+        }
+    }
+
+    private fun chunkText(text: String, maxLen: Int = 3500): List<String> {
+        if (text.length <= maxLen) return listOf(text)
+        val out = mutableListOf<String>()
+        var rest = text
+        while (rest.length > maxLen) {
+            var cut = rest.lastIndexOfAny(charArrayOf('.', '।', '!', '?', '\n'), maxLen)
+            if (cut < maxLen / 2) cut = rest.lastIndexOf(' ', maxLen)
+            if (cut <= 0) cut = maxLen
+            out.add(rest.substring(0, cut + 1).trim())
+            rest = rest.substring(cut + 1).trim()
+        }
+        if (rest.isNotBlank()) out.add(rest)
+        return out
     }
 
     fun shutdown() {
         pending.clear()
+        pendingChunks = 0
         tts.stop()
         MicCoordinator.ttsSpeaking = false
         tts.shutdown()

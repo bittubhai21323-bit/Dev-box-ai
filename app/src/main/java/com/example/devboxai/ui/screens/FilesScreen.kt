@@ -79,8 +79,19 @@ fun FilesScreen() {
     Column(Modifier.fillMaxSize().padding(12.dp)) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Button(onClick = { picker.launch(null) }) { Text("Pick folder") }
-            Button(onClick = { current?.let { load(it) } }) { Text("Refresh") }
-            Button(onClick = { codeOnly = !codeOnly; current?.let { load(it) } }) { Text(if (codeOnly) "All" else "Code only") }
+            // Folder chune bina ye buttons chup-chaap kuch nahi karte the —
+            // ab wajah dikhegi.
+            Button(onClick = {
+                val c = current
+                if (c == null) zipStatus = "Pehle 'Pick folder' se folder chuno"
+                else load(c)
+            }) { Text("Refresh") }
+            Button(onClick = {
+                codeOnly = !codeOnly
+                val c = current
+                if (c == null) zipStatus = "Pehle 'Pick folder' se folder chuno"
+                else load(c)
+            }) { Text(if (codeOnly) "All" else "Code only") }
         }
         Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
             if (pathStack.isNotEmpty()) {
@@ -115,7 +126,8 @@ fun FilesScreen() {
             }
         }
         Button(onClick = {
-            val c = current ?: return@Button
+            val c = current
+            if (c == null) { zipStatus = "Pehle 'Pick folder' se folder chuno"; return@Button }
             zipping = true; zipStatus = "Zip ban raha hai…"
             scope.launch(Dispatchers.IO) {
                 val target = fm.createFile(c, "archive-${System.currentTimeMillis()}.zip")
